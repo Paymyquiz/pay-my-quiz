@@ -166,7 +166,7 @@
     Music.init();
 
     const socket = (typeof io !== 'undefined') ? io() : { on(){}, emit(){} };
-    const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0, streak:0, chatId:'global', chatName:'Chat Global', chatMsgs:[], chatList:[] };
+    const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0, streak:0, chatId:'global', chatName:'Chat Global', chatMsgs:[], chatList:[], authTab:'login' };
 
     function toast(msg, type='info') {
       const box = document.getElementById('toasts');
@@ -286,28 +286,84 @@
       const el = document.getElementById('app');
 
       if (S.view === 'login') {
+        const isReg = S.authTab === 'register';
         el.innerHTML = `
-          <div class="max-w-md mx-auto py-6">
-            <div class="glass rounded-3xl p-7 text-center space-y-5 border border-emerald-400/35 shadow-2xl">
-              <img src="/icon-512.jpg" alt="Pay My Quiz" class="w-28 h-28 mx-auto rounded-3xl border-2 border-amber-400/60 gold-glow float-anim object-cover" />
-              <div>
-                <h1 class="text-3xl font-black tracking-tight text-white">Pay My <span class="text-emerald-400">Quiz</span></h1>
-                <p class="text-sm font-extrabold text-amber-300 mt-1">Quem sabe mais, ganha mais.</p>
-                <p class="text-xs text-purple-200/80 mt-2">Salas de 5 a 100 jogadores • 20 Temas • 100% PayCoins • Comece com <strong>500 PC</strong> de bônus!</p>
+          <div class="max-w-md mx-auto py-4">
+            <div class="glass rounded-3xl p-6 sm:p-7 space-y-5 border border-emerald-400/35 shadow-2xl">
+              <div class="text-center space-y-1.5">
+                <img src="/icon-512.jpg" alt="Pay My Quiz" class="w-24 h-24 mx-auto rounded-3xl border-2 border-amber-400/60 gold-glow float-anim object-cover" />
+                <h1 class="text-2xl sm:text-3xl font-black text-white">Pay My <span class="text-emerald-400">Quiz</span></h1>
+                <p class="text-xs font-extrabold text-amber-300">Quem sabe mais, ganha mais.</p>
               </div>
-              <form id="lf" class="space-y-3 text-left">
-                <input id="lu" required maxlength="24" placeholder="Digite seu apelido de jogador..." class="w-full px-4 py-3.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-sm text-white font-semibold focus:outline-none focus:border-emerald-400" />
-                <button class="w-full py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-base tracking-wide active:scale-95 transition-transform">🚀 ENTRAR NA ARENA</button>
-              </form>
+
+              <div class="grid grid-cols-2 gap-1.5 bg-[#0A051A] p-1 rounded-2xl border border-purple-500/25">
+                <button id="atab-login" class="py-2 rounded-xl text-xs font-black ${!isReg ? 'bg-emerald-500 text-slate-950' : 'text-purple-200'}">🔐 Entrar</button>
+                <button id="atab-reg" class="py-2 rounded-xl text-xs font-black ${isReg ? 'bg-emerald-500 text-slate-950' : 'text-purple-200'}">✨ Criar Conta (+18)</button>
+              </div>
+
+              ${!isReg ? `
+                <form id="lf-login" class="space-y-3 text-xs">
+                  <input id="l-email" type="email" required placeholder="Seu e-mail cadastrado" class="w-full px-4 py-3 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold focus:outline-none focus:border-emerald-400" />
+                  <input id="l-pass" type="password" required minlength="6" placeholder="Sua senha" class="w-full px-4 py-3 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold focus:outline-none focus:border-emerald-400" />
+                  <button class="w-full py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm active:scale-95">🚀 ENTRAR NA ARENA</button>
+                </form>
+              ` : `
+                <form id="lf-reg" class="space-y-2.5 text-xs">
+                  <input id="r-user" required maxlength="24" placeholder="Apelido no jogo (ex: Joao_CE)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                  <input id="r-name" required maxlength="80" placeholder="Nome completo (igual ao CPF)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                  <input id="r-email" type="email" required placeholder="Seu melhor e-mail" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                  <div class="grid grid-cols-2 gap-2">
+                    <input id="r-cpf" required maxlength="14" placeholder="CPF (11 números)" class="px-3 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                    <input id="r-birth" type="date" required title="Data de Nascimento (+18)" class="px-3 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                  </div>
+                  <input id="r-pass" type="password" required minlength="6" placeholder="Crie uma senha (mín. 6 dígitos)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                  <label class="flex items-start gap-2 p-2.5 rounded-xl bg-purple-950/60 border border-purple-500/30 text-[11px] text-purple-200 cursor-pointer">
+                    <input id="r-terms" type="checkbox" required class="mt-0.5 accent-emerald-500" />
+                    <span>Declaro ter <strong>18 anos ou mais</strong> e aceito os <button type="button" id="open-terms-btn" class="underline text-emerald-300 font-bold">Termos de Uso, Regulamento e Privacidade (LGPD)</button>.</span>
+                  </label>
+                  <button class="w-full py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm active:scale-95">🛡️ CRIAR CONTA & GANHAR 500 PC</button>
+                </form>
+              `}
             </div>
           </div>`;
-        document.getElementById('lf').onsubmit = async e => {
+
+        document.getElementById('atab-login').onclick = () => { S.authTab = 'login'; render(); };
+        document.getElementById('atab-reg').onclick = () => { S.authTab = 'register'; render(); };
+
+        const lfLogin = document.getElementById('lf-login');
+        if (lfLogin) lfLogin.onsubmit = async e => {
           e.preventDefault();
-          const r = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username: lu.value.trim() }) });
+          const r = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ email: document.getElementById('l-email').value, password: document.getElementById('l-pass').value }) });
           const d = await r.json();
           if (!r.ok) return toast(d.error, 'danger');
+          try { localStorage.setItem('pmq_token', d.token); } catch(_){}
           S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
           socket.emit('auth', { userId: d.user.id }); SFX.ok(); Music.playTrack('lobby'); S.view = 'lobby'; render();
+        };
+
+        const lfReg = document.getElementById('lf-reg');
+        if (lfReg) lfReg.onsubmit = async e => {
+          e.preventDefault();
+          const payload = {
+            username: document.getElementById('r-user').value,
+            fullName: document.getElementById('r-name').value,
+            email: document.getElementById('r-email').value,
+            cpf: document.getElementById('r-cpf').value,
+            birthDate: document.getElementById('r-birth').value,
+            password: document.getElementById('r-pass').value,
+            acceptedTerms: document.getElementById('r-terms').checked
+          };
+          const r = await fetch('/api/register', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+          const d = await r.json();
+          if (!r.ok) return toast(d.error, 'danger');
+          try { localStorage.setItem('pmq_token', d.token); } catch(_){}
+          S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
+          socket.emit('auth', { userId: d.user.id }); SFX.win(); Music.playTrack('lobby'); toast('Conta verificada criada! +500 PayCoins!', 'success'); S.view = 'lobby'; render();
+        };
+
+        const termsBtn = document.getElementById('open-terms-btn');
+        if (termsBtn) termsBtn.onclick = () => {
+          toast('Regras: Competição 100% habilidade (+18), CPF único obrigatório, saque Pix apenas para titular e dados protegidos conforme LGPD (Lei 13.709/2018).', 'info');
         };
       } else if (S.view === 'lobby') {
         const list = S.cat === 'Todas' ? S.rooms : S.rooms.filter(r => r.category === S.cat);
@@ -473,6 +529,7 @@
               <div class="text-xs font-black text-amber-300 uppercase">💰 PayCoins Totais</div>
               <div class="text-4xl font-black text-white">${S.user.coins_total} PC</div>
               <div class="text-xs text-purple-200">Nível <strong>${S.user.level || 1}</strong> • ${S.user.xp || 0} XP</div>
+              <div class="flex items-center justify-between text-[11px] text-purple-300 bg-[#0A051A] px-3 py-2 rounded-xl"><span>CPF: ${S.user.cpfMasked || "Verificado"}</span><button id="btn-logout" class="text-rose-400 font-bold underline">Sair da Conta</button></div>
               <div class="grid grid-cols-3 gap-2 pt-2">${[[5,50],[10,105],[20,220]].map(([b,p])=>`<button data-p="${p}" class="bpix p-3 rounded-2xl bg-purple-950/80 border border-amber-400/35 text-xs font-black active:scale-95"><div class="text-amber-300 text-sm">${p} PC</div><div class="text-purple-200">R$ ${b},00</div></button>`).join('')}</div>
             </div>
             <div class="glass rounded-3xl p-5 space-y-3 border border-emerald-400/40">
@@ -489,6 +546,7 @@
           const r = await fetch('/api/pix/deposit', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id, coinsAmount: +b.dataset.p }) });
           const d = await r.json(); if (d.user) { S.user = d.user; SFX.ok(); toast('+' + b.dataset.p + ' PC creditados!', 'success'); render(); }
         });
+        const blo = document.getElementById('btn-logout'); if (blo) blo.onclick = () => { try { localStorage.removeItem('pmq_token'); } catch(_){} S.user = null; S.view = 'login'; Music.lobby.pause(); Music.arena.pause(); render(); };
         document.getElementById('wf').onsubmit = async e => {
           e.preventDefault();
           const r = await fetch('/api/pix/withdraw', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id, cpf: wcpf.value, pixKey: wkey.value, amountPC: +wpc.value }) });
@@ -576,10 +634,23 @@
       S.user = d.user; SFX.win(); toast('🎁 +10 PayCoins de Bônus Diário creditados!', 'success'); updHdr();
     };
 
-    try { render(); } catch (err) {
+    (async () => {
+      try {
+        const tok = localStorage.getItem('pmq_token');
+        if (tok) {
+          const r = await fetch('/api/me', { headers: { 'x-session-token': tok } });
+          if (r.ok) {
+            const d = await r.json();
+            S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
+            socket.emit('auth', { userId: d.user.id }); S.view = 'lobby';
+          }
+        }
+      } catch(_){}
+      try { render(); } catch (err) {
       const bm = document.getElementById('boot-msg');
       if (bm) bm.textContent = 'Erro: ' + err.message;
-    }
+      }
+    })();
   </script>
 </body>
 </html>
