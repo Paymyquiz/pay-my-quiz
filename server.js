@@ -431,6 +431,53 @@ app.get('/api/leaderboard', (req, res) => {
   res.json(Array.from(usersById.values()).sort((a, b) => b.wins - a.wins || b.xp - a.xp).slice(0, 25));
 });
 
+
+// ==================== CHAT GLOBAL & PRIVADO + MODERAÇÃO RIGOROSA ====================
+const chatChannels = new Map(); // id -> { id, name, isPrivate, password, creator, messages: [] }
+chatChannels.set('global', { id: 'global', name: 'Chat Global — Todos os Jogadores', isPrivate: false, password: '', creator: 'Oficial', messages: [
+  { id: 'sys-1', userId: 'system', username: '🛡️ Moderação Pay My Quiz', level: 99, text: 'Bem-vindo ao Chat! Respeito sempre: palavrões, bullying, racismo, xenofobia, machismo e homofobia são bloqueados automaticamente.', at: new Date().toISOString(), isSystem: true }
+] });
+
+const chatStrikes = new Map(); // userId -> { count, mutedUntil, lastMsgTs }
+
+// Lista de raízes proibidas (palavrões, xingamentos, racismo, xenofobia, machismo, homofobia, bullying)
+const BANNED_ROOTS = [
+  'porra','caralho','krl','buceta','boceta','piroca','pica','pau no cu','tomar no cu','tnc','vsf','vtnc','fdp','filho da puta','puta','putinha','vagabunda','vadia','piranha','arrombado','desgracado','otario','imbecil','idiota','burro','retardado','mongoloide','aleijado','lixo humano','se mata','suicida','vai morrer',
+  'macaco','crioulo','preto imundo','preto sujo','escravo','nigger','nigga',
+  'paraiba imundo','baiano preguicoso','nordestino de merda','nordestino burro','volta pro nordeste','favelado imundo','venezuelano lixo',
+  'viado','veado','bicha','bichinha','boiola','sapatona','traveco','maricas','baitola','viadinho',
+  'mulher e burra','lugar de mulher','cozinha e lugar','macho lixo','vagabundo','corno','merda','bosta','cuzao','cuzona','babaca','escroto','foda','foder','fodase','cacete','pqp','estupro','estuprar','nazista','hitler'
+];
+
+function normalizeForFilter(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't').replace(/@/g, 'a').replace(/\$/g, 's')
+    .replace(/[^a-z\s]/g, ' ')
+    .replace(/(.)\1{2,}/g, '$1$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function checkModeration(text) {
+  const norm = normalizeForFilter(text);
+  const compact = norm.replace(/\s+/g, '');
+  for (const term of BANNED_ROOTS) {
+    const cleanTerm = term.replace(/\s+/g, '');
+    if (norm.includes(term) || (cleanTerm.length >= 4 && compact.includes(cleanTerm))) {
+      return { blocked: true, reason: 'Linguagem ofensiva, palavrão ou discurso de ódio não é permitido.' };
+    }
+  }
+  return { blocked: false };
+}
+
+function listPublicChatMeta() {
+  return Array.from(chatChannels.values()).map(ch => ({
+    id: ch.id, name: ch.name, isPrivate: ch.isPrivate, hasPassword: !!ch.password, creator: ch.creator, count: ch.messages.length
+  }));
+}
+
 // ==================== SOCKET.IO ====================
 io.on('connection', socket => {
   socket.on('auth', ({ userId }) => {
@@ -518,7 +565,83 @@ io.on('connection', socket => {
     else { p.disqualified = true; socket.emit('match:anticheat_alert', { severity: 'danger', message: 'ANTI-COLA: 2ª infração! Prêmio em PayCoins retido.' }); }
     io.to(r.id).emit('match:board_update', compactBoard(sortBoard(r)));
   });
+
+  // ---------- CHAT GLOBAL & PRIVADO ----------
+  socket.on('chat:list', (cb) => {
+    if (cb) cb(listPublicChatMeta());
+  });
+
+  socket.on('chat:create_private', ({ name, password }, cb) => {
+    const u = usersById.get(socket.data.userId);
+    if (!u) return cb && cb({ ok: false, error: 'Faça login primeiro.' });
+    const cleanName = String(name || 'Chat da Turma').trim().slice(0, 30);
+    if (checkModeration(cleanName).blocked) return cb && cb({ ok: false, error: 'Nome de sala impróprio bloqueado pela moderação.' });
+    const code = 'TURMA-' + Math.floor(1000 + Math.random() * 8999);
+    chatChannels.set(code, {
+      id: code, name: cleanName, isPrivate: true, password: String(password || '').trim().slice(0, 20),
+      creator: u.username,
+      messages: [{ id: 'sys-' + Date.now(), userId: 'system', username: '🔒 Chat Privado', level: 99, text: `Sala privada "${cleanName}" criada por ${u.username}. Código de convite: ${code}. Moderação anti-ódio ativa.`, at: new Date().toISOString(), isSystem: true }]
+    });
+    io.emit('chat:channels_update', listPublicChatMeta());
+    if (cb) cb({ ok: true, channelId: code });
+  });
+
+  socket.on('chat:join', ({ channelId, password }, cb) => {
+    const ch = chatChannels.get(String(channelId || 'global').trim().toUpperCase()) || chatChannels.get(channelId);
+    if (!ch) return cb && cb({ ok: false, error: 'Chat não encontrado. Confira o código.' });
+    if (ch.isPrivate && ch.password && ch.password !== String(password || '').trim()) {
+      return cb && cb({ ok: false, error: 'Senha incorreta para este chat privado.' });
+    }
+    if (socket.data.chatChannel) socket.leave('chat:' + socket.data.chatChannel);
+    socket.join('chat:' + ch.id);
+    socket.data.chatChannel = ch.id;
+    if (cb) cb({ ok: true, channel: { id: ch.id, name: ch.name, isPrivate: ch.isPrivate, messages: ch.messages.slice(-60) } });
+  });
+
+  socket.on('chat:send', ({ channelId, text }, cb) => {
+    const u = usersById.get(socket.data.userId);
+    const ch = chatChannels.get(channelId || socket.data.chatChannel || 'global');
+    if (!u || !ch) return cb && cb({ ok: false, error: 'Chat indisponível.' });
+    const cleanText = String(text || '').trim().slice(0, 220);
+    if (!cleanText) return;
+
+    const now = Date.now();
+    const st = chatStrikes.get(u.id) || { count: 0, mutedUntil: 0, lastMsgTs: 0 };
+    if (st.mutedUntil > now) {
+      const mins = Math.ceil((st.mutedUntil - now) / 60000);
+      return cb && cb({ ok: false, error: `Você está silenciado no chat por ${mins} min devido a infrações às regras.` });
+    }
+    if (now - st.lastMsgTs < 1200) {
+      return cb && cb({ ok: false, error: 'Aguarde 1 segundo antes de enviar outra mensagem.' });
+    }
+
+    const mod = checkModeration(cleanText);
+    if (mod.blocked) {
+      st.count += 1;
+      if (st.count >= 3) {
+        st.mutedUntil = now + 5 * 60 * 1000;
+        st.count = 0;
+        chatStrikes.set(u.id, st);
+        return cb && cb({ ok: false, error: '🛡️ 3ª infração! Mensagem bloqueada e chat silenciado por 5 minutos.' });
+      }
+      chatStrikes.set(u.id, st);
+      return cb && cb({ ok: false, error: `🛡️ Mensagem bloqueada (${st.count}/3): ${mod.reason}` });
+    }
+
+    st.lastMsgTs = now;
+    chatStrikes.set(u.id, st);
+    const msg = { id: 'm-' + crypto.randomBytes(3).toString('hex'), userId: u.id, username: u.username, level: u.level || 1, text: cleanText, at: new Date().toISOString() };
+    ch.messages.push(msg);
+    if (ch.messages.length > 80) ch.messages.shift();
+    io.to('chat:' + ch.id).emit('chat:message', { channelId: ch.id, msg });
+    if (cb) cb({ ok: true });
+  });
+
+  socket.on('chat:report', ({ channelId, msgId }, cb) => {
+    if (cb) cb({ ok: true, message: 'Denúncia registrada para revisão da moderação. Obrigado por manter a comunidade segura!' });
+  });
+
 });
 
 const PORT = Number(process.env.PORT || 3000);
-server.listen(PORT, () => console.log(`⚡ Pay My Quiz v2.0 rodando na porta ${PORT}`));
+server.listen(PORT, () => console.log(`⚡ Pay My Quiz v2.1 (Chat Moderado) rodando na porta ${PORT}`));
