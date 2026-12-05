@@ -73,6 +73,11 @@ async function initSupabaseDB() {
       explanation TEXT NOT NULL,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS pmq_sessions (
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
   `);
   // Carrega contas e histórico do Supabase para memória (velocidade instantânea + persistência 100%)
   const uRes = await pgPool.query('SELECT * FROM pmq_users');
@@ -84,7 +89,7 @@ async function initSupabaseDB() {
       coins_total: r.coins_total, coins_redeemable: r.coins_redeemable,
       wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date
     };
-    usersByEmail.set(u.email, u);
+    usersByEmail.set(String(u.email || '').toLowerCase(), u);
     usersByName.set(u.username.toLowerCase(), u);
     usersById.set(u.id, u);
     seenByUser.set(u.id, new Set());
@@ -100,7 +105,14 @@ async function initSupabaseDB() {
       STATIC_QS.push({ uid: r.uid, c: r.category, p: r.prompt, o: opts, a: r.correct_index, e: r.explanation });
     }
   }
-  console.log(`[DB] Supabase PostgreSQL conectado! ${uRes.rows.length} contas, ${sRes.rows.length} vistas e ${qRes.rows.length} perguntas extras carregadas.`);
+  const sesRes = await pgPool.query('SELECT token, user_id FROM pmq_sessions');
+  for (const r of sesRes.rows) { sessions.set(r.token, r.user_id); }
+  const ledRes = await pgPool.query('SELECT user_id, description, amount_pc, created_at FROM pmq_ledger ORDER BY id DESC LIMIT 500');
+  for (const r of ledRes.rows) {
+    if (!ledgerByUser.has(r.user_id)) ledgerByUser.set(r.user_id, []);
+    ledgerByUser.get(r.user_id).push({ desc: r.description, amount_pc: r.amount_pc, at: r.created_at });
+  }
+  console.log(`[DB] Supabase conectado! ${uRes.rows.length} contas, ${sesRes.rows.length} sessões ativas, ${qRes.rows.length} perguntas IA carregadas.`);
 }
 
 async function syncUserToDB(u) {
@@ -123,6 +135,12 @@ async function syncUserToDB(u) {
 function syncSeenToDB(userId, qUid) {
   if (!pgPool || !userId || String(userId).startsWith('bot-') || String(qUid).startsWith('DYN-')) return;
   pgPool.query('INSERT INTO pmq_seen (user_id, q_uid) VALUES ($1,$2) ON CONFLICT DO NOTHING', [userId, qUid]).catch(() => {});
+}
+
+async function saveSessionToDB(token, userId) {
+  sessions.set(token, userId);
+  if (!pgPool) return;
+  await pgPool.query('INSERT INTO pmq_sessions (token, user_id) VALUES ($1,$2) ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id', [token, userId]).catch(e => console.error('[Session DB]', e.message));
 }
 
 function syncTxToDB(userId, desc, amount_pc) {
@@ -747,7 +765,7 @@ app.post('/api/register', async (req, res) => {
   await syncUserToDB(u);
 
   const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, u.id);
+  await saveSessionToDB(token, u.id);
   res.json({ token, user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
   } catch (e) { console.error('[Register Error]', e.message); res.status(500).json({ error: 'Erro temporário ao salvar conta. Tente novamente.' }); }
 });
@@ -778,7 +796,7 @@ app.post('/api/login', async (req, res) => {
     return res.status(401).json({ error: 'E-mail/apelido ou senha incorretos.' });
   }
   const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, u.id);
+  await saveSessionToDB(token, u.id);
   res.json({ token, user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
 });
 
@@ -814,12 +832,29 @@ app.post('/api/reset-password', async (req, res) => {
   }
 });
 
-app.get('/api/me', (req, res) => {
-  const token = String(req.headers['x-session-token'] || '');
-  const uid = sessions.get(token);
-  const u = uid ? usersById.get(uid) : null;
-  if (!u) return res.status(401).json({ error: 'Sessão expirada.' });
-  res.json({ user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
+app.get('/api/me', async (req, res) => {
+  try {
+    const token = String(req.headers['x-session-token'] || '');
+    if (!token) return res.status(401).json({ error: 'Sem sessão.' });
+    let uid = sessions.get(token);
+    if (!uid && pgPool) {
+      const sr = await pgPool.query('SELECT user_id FROM pmq_sessions WHERE token = $1 LIMIT 1', [token]);
+      if (sr.rows.length) { uid = sr.rows[0].user_id; sessions.set(token, uid); }
+    }
+    let u = uid ? usersById.get(uid) : null;
+    if (!u && uid && pgPool) {
+      const ur = await pgPool.query('SELECT * FROM pmq_users WHERE id = $1 LIMIT 1', [uid]);
+      if (ur.rows.length) {
+        const r = ur.rows[0];
+        u = { id: r.id, username: r.username, fullName: r.full_name, email: r.email, cpfHash: r.cpf_hash, cpfMasked: r.cpf_masked, passwordHash: r.password_hash, termsAcceptedAt: r.terms_accepted_at, termsAcceptedIp: r.terms_accepted_ip, coins_total: r.coins_total, coins_redeemable: r.coins_redeemable, wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date };
+        usersByEmail.set(u.email.toLowerCase(), u); usersByName.set(u.username.toLowerCase(), u); usersById.set(u.id, u);
+      }
+    }
+    if (!u) return res.status(401).json({ error: 'Sessão expirada.' });
+    res.json({ user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
+  } catch (e) {
+    res.status(500).json({ error: 'Erro ao restaurar sessão.' });
+  }
 });
 
 app.post('/api/daily-bonus', (req, res) => {
@@ -1168,5 +1203,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.7 (Início Instantâneo 1.5s) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.8 (Sessão & Contas Permanentes no Supabase) rodando na porta ${PORT}`));
 });
