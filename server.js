@@ -56,6 +56,15 @@ async function initSupabaseDB() {
       amount_pc INT NOT NULL,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS pmq_questions (
+      uid TEXT PRIMARY KEY,
+      category TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      options JSONB NOT NULL,
+      correct_index INT NOT NULL,
+      explanation TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
   `);
   // Carrega contas e histórico do Supabase para memória (velocidade instantânea + persistência 100%)
   const uRes = await pgPool.query('SELECT * FROM pmq_users');
@@ -76,7 +85,14 @@ async function initSupabaseDB() {
   for (const r of sRes.rows) {
     if (seenByUser.has(r.user_id)) seenByUser.get(r.user_id).add(r.q_uid);
   }
-  console.log(`[DB] Supabase PostgreSQL conectado! ${uRes.rows.length} contas e ${sRes.rows.length} perguntas vistas carregadas.`);
+  const qRes = await pgPool.query('SELECT uid, category, prompt, options, correct_index, explanation FROM pmq_questions');
+  for (const r of qRes.rows) {
+    const opts = Array.isArray(r.options) ? r.options : JSON.parse(r.options || '[]');
+    if (opts.length === 4) {
+      STATIC_QS.push({ uid: r.uid, c: r.category, p: r.prompt, o: opts, a: r.correct_index, e: r.explanation });
+    }
+  }
+  console.log(`[DB] Supabase PostgreSQL conectado! ${uRes.rows.length} contas, ${sRes.rows.length} vistas e ${qRes.rows.length} perguntas extras carregadas.`);
 }
 
 function syncUserToDB(u) {
@@ -384,11 +400,57 @@ function genCombinatorialQ(category, usedPrompts) {
   return { uid: 'DYN-' + Date.now() + '-' + a, c: category, p: `Quanto é ${a} + ${b}?`, o: [String(a+b), String(a+b+10), String(a+b-5), String(a+b+2)], a: 0, e: `${a} + ${b} = ${a+b}.` };
 }
 
+
+// ==================== GERADOR INFINITO DE PERGUNTAS VIA IA (GEMINI API -> SUPABASE) ====================
+const aiGeneratingCats = new Set();
+
+async function generateAIQuestionsBatch(category) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || aiGeneratingCats.has(category)) return;
+  const targetCat = category === 'Aleatório (Todos os Temas)' ? 'Conhecimentos Gerais' : category;
+  aiGeneratingCats.add(category);
+  try {
+    const promptText = `Gere exatamente 12 perguntas inéditas, criativas, precisas e desafiadoras de múltipla escolha em português do Brasil sobre o tema "${targetCat}" para um quiz competitivo. Retorne APENAS um array JSON válido (sem markdown) no formato: [{"p":"Enunciado?","o":["Correta","Errada 1","Errada 2","Errada 3"],"e":"Explicação curta em 1 frase."}]. A alternativa correta DEVE ser sempre o índice 0 de "o".`;
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: promptText }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.9 }
+      })
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+    const items = JSON.parse(raw);
+    let added = 0;
+    for (const it of items) {
+      if (!it || !it.p || !Array.isArray(it.o) || it.o.length !== 4 || !it.e) continue;
+      if (STATIC_QS.some(x => x.p.toLowerCase() === it.p.toLowerCase())) continue;
+      const uid = 'AI-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+      STATIC_QS.push({ uid, c: targetCat, p: it.p, o: it.o, a: 0, e: it.e });
+      if (pgPool) {
+        pgPool.query(
+          'INSERT INTO pmq_questions (uid, category, prompt, options, correct_index, explanation) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',
+          [uid, targetCat, it.p, JSON.stringify(it.o), 0, it.e]
+        ).catch(() => {});
+      }
+      added++;
+    }
+    console.log(`[IA] +${added} perguntas inéditas geradas e salvas no Supabase para "${targetCat}" (Total no banco: ${STATIC_QS.length})`);
+  } catch (err) {
+    console.error('[IA Feeder]', err.message);
+  } finally {
+    aiGeneratingCats.delete(category);
+  }
+}
+
 function pickQuestions(category, count, userIds) {
   const seen = new Set();
   userIds.forEach(id => { const s = seenByUser.get(id); if (s) s.forEach(q => seen.add(q)); });
   const isAll = category === 'Aleatório (Todos os Temas)';
   const matching = STATIC_QS.filter(q => (isAll || q.c === category) && !seen.has(q.uid));
+  if (matching.length < 15 && process.env.GEMINI_API_KEY) { generateAIQuestionsBatch(category); }
   const chosen = shuffle(matching).slice(0, Math.max(0, count - 3));
   const usedPrompts = new Set(chosen.map(x => x.p));
 
@@ -987,5 +1049,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.1 (Supabase + Milhares de Perguntas) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.2 (Supabase + IA Perguntas Infinitas) rodando na porta ${PORT}`));
 });
