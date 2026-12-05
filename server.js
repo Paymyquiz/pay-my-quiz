@@ -22,7 +22,7 @@ const pgPool = (process.env.DATABASE_URL && Pool)
 
 async function initSupabaseDB() {
   if (!pgPool) {
-    console.log('[DB] Sem DATABASE_URL — rodando em Memória. Cole sua URL do Supabase no Render para salvar contas permanentemente!');
+    console.log('[DB] Modo Memória:', !process.env.DATABASE_URL ? 'Falta variável DATABASE_URL no Render' : 'Falta pacote pg no package.json');
     return;
   }
   await pgPool.query(`

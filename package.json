@@ -1,7 +1,7 @@
 {
   "name": "pay-my-quiz",
-  "version": "2.0.0",
-  "description": "Pay My Quiz — Quem sabe mais, ganha mais. Arena Multiplayer 100% PayCoins com 20 Temas e Salas até 100 Jogadores.",
+  "version": "3.1.0",
+  "description": "Pay My Quiz — PostgreSQL/Supabase + Motor Anti-Repetição Infinito + Login +18/CPF + Chat Moderado",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
@@ -12,6 +12,7 @@
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^4.19.2",
+    "pg": "^8.12.0",
     "socket.io": "^4.7.5"
   }
 }
