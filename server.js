@@ -487,6 +487,50 @@ function genCombinatorialQ(category, usedPrompts) {
   return { ...pick, uid: pick.uid + '-R' + Math.floor(Math.random()*99) };
 }
 
+// ==================== GERADOR INFINITO DE PERGUNTAS VIA IA (GEMINI API -> SUPABASE) ====================
+const aiGeneratingCats = new Set();
+
+async function generateAIQuestionsBatch(category) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || aiGeneratingCats.has(category)) return;
+  const targetCat = category === 'Aleatório (Todos os Temas)' ? 'Conhecimentos Gerais' : category;
+  aiGeneratingCats.add(category);
+  try {
+    const promptText = `Gere exatamente 12 perguntas inéditas, criativas, precisas e desafiadoras de múltipla escolha em português do Brasil sobre o tema "${targetCat}" para um quiz competitivo. Retorne APENAS um array JSON válido (sem markdown) no formato: [{"p":"Enunciado?","o":["Correta","Errada 1","Errada 2","Errada 3"],"e":"Explicação curta em 1 frase."}]. A alternativa correta DEVE ser sempre o índice 0 de "o".`;
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: promptText }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.9 }
+      })
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+    const items = JSON.parse(raw);
+    let added = 0;
+    for (const it of items) {
+      if (!it || !it.p || !Array.isArray(it.o) || it.o.length !== 4 || !it.e) continue;
+      if (STATIC_QS.some(x => x.p.toLowerCase() === it.p.toLowerCase())) continue;
+      const uid = 'AI-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+      STATIC_QS.push({ uid, c: targetCat, p: it.p, o: it.o, a: 0, e: it.e });
+      if (pgPool) {
+        pgPool.query(
+          'INSERT INTO pmq_questions (uid, category, prompt, options, correct_index, explanation) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',
+          [uid, targetCat, it.p, JSON.stringify(it.o), 0, it.e]
+        ).catch(() => {});
+      }
+      added++;
+    }
+    console.log(`[IA] +${added} perguntas inéditas salvas no Supabase para "${targetCat}" (Total: ${STATIC_QS.length})`);
+  } catch (err) {
+    console.error('[IA Feeder]', err.message);
+  } finally {
+    aiGeneratingCats.delete(category);
+  }
+}
+
 function pickQuestions(category, count, userIds) {
   const seen = new Set();
   userIds.forEach(id => { const s = seenByUser.get(id); if (s) s.forEach(q => seen.add(q)); });
@@ -1215,5 +1259,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.9 (Arena Blindada + Sync) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.10 (100% Operacional + IA + Supabase) rodando na porta ${PORT}`));
 });
