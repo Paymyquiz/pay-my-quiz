@@ -1,6 +1,7 @@
 {
   "name": "pay-my-quiz",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "description": "Pay My Quiz — Quem sabe mais, ganha mais. Arena Multiplayer 100% PayCoins com 20 Temas e Salas até 100 Jogadores.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
