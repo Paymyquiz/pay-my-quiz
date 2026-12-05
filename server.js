@@ -13,6 +13,98 @@ app.use(express.static(path.join(__dirname, 'public')));
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 
+let Pool = null;
+try { ({ Pool } = require('pg')); } catch (_) { Pool = null; }
+
+const pgPool = (process.env.DATABASE_URL && Pool)
+  ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 15 })
+  : null;
+
+async function initSupabaseDB() {
+  if (!pgPool) {
+    console.log('[DB] Sem DATABASE_URL — rodando em Memória. Cole sua URL do Supabase no Render para salvar contas permanentemente!');
+    return;
+  }
+  await pgPool.query(`
+    CREATE TABLE IF NOT EXISTS pmq_users (
+      id TEXT PRIMARY KEY,
+      username TEXT UNIQUE NOT NULL,
+      full_name TEXT,
+      email TEXT UNIQUE NOT NULL,
+      cpf_hash TEXT UNIQUE,
+      cpf_masked TEXT,
+      password_hash TEXT NOT NULL,
+      terms_accepted_at TEXT,
+      terms_accepted_ip TEXT,
+      coins_total INT NOT NULL DEFAULT 500,
+      coins_redeemable INT NOT NULL DEFAULT 0,
+      wins INT NOT NULL DEFAULT 0,
+      matches_played INT NOT NULL DEFAULT 0,
+      xp INT NOT NULL DEFAULT 0,
+      level INT NOT NULL DEFAULT 1,
+      last_daily TEXT
+    );
+    CREATE TABLE IF NOT EXISTS pmq_seen (
+      user_id TEXT NOT NULL,
+      q_uid TEXT NOT NULL,
+      PRIMARY KEY (user_id, q_uid)
+    );
+    CREATE TABLE IF NOT EXISTS pmq_ledger (
+      id SERIAL PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      description TEXT NOT NULL,
+      amount_pc INT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+  // Carrega contas e histórico do Supabase para memória (velocidade instantânea + persistência 100%)
+  const uRes = await pgPool.query('SELECT * FROM pmq_users');
+  for (const r of uRes.rows) {
+    const u = {
+      id: r.id, username: r.username, fullName: r.full_name, email: r.email,
+      cpfHash: r.cpf_hash, cpfMasked: r.cpf_masked, passwordHash: r.password_hash,
+      termsAcceptedAt: r.terms_accepted_at, termsAcceptedIp: r.terms_accepted_ip,
+      coins_total: r.coins_total, coins_redeemable: r.coins_redeemable,
+      wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily
+    };
+    usersByEmail.set(u.email, u);
+    usersByName.set(u.username.toLowerCase(), u);
+    usersById.set(u.id, u);
+    seenByUser.set(u.id, new Set());
+  }
+  const sRes = await pgPool.query('SELECT user_id, q_uid FROM pmq_seen');
+  for (const r of sRes.rows) {
+    if (seenByUser.has(r.user_id)) seenByUser.get(r.user_id).add(r.q_uid);
+  }
+  console.log(`[DB] Supabase PostgreSQL conectado! ${uRes.rows.length} contas e ${sRes.rows.length} perguntas vistas carregadas.`);
+}
+
+function syncUserToDB(u) {
+  if (!pgPool || !u) return;
+  pgPool.query(`
+    INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+    ON CONFLICT (id) DO UPDATE SET
+      coins_total = EXCLUDED.coins_total,
+      coins_redeemable = EXCLUDED.coins_redeemable,
+      wins = EXCLUDED.wins,
+      matches_played = EXCLUDED.matches_played,
+      xp = EXCLUDED.xp,
+      level = EXCLUDED.level,
+      last_daily = EXCLUDED.last_daily
+  `, [u.id, u.username, u.fullName, u.email, u.cpfHash, u.cpfMasked, u.passwordHash, u.termsAcceptedAt, u.termsAcceptedIp, u.coins_total, u.coins_redeemable, u.wins, u.matches_played, u.xp, u.level, u.lastDaily]).catch(e => console.error('[DB syncUser]', e.message));
+}
+
+function syncSeenToDB(userId, qUid) {
+  if (!pgPool || !userId || String(userId).startsWith('bot-') || String(qUid).startsWith('DYN-')) return;
+  pgPool.query('INSERT INTO pmq_seen (user_id, q_uid) VALUES ($1,$2) ON CONFLICT DO NOTHING', [userId, qUid]).catch(() => {});
+}
+
+function syncTxToDB(userId, desc, amount_pc) {
+  if (!pgPool) return;
+  pgPool.query('INSERT INTO pmq_ledger (user_id, description, amount_pc) VALUES ($1,$2,$3)', [userId, desc, amount_pc]).catch(() => {});
+}
+
 const RAKE_PCT = Number(process.env.PLATFORM_RAKE_PCT || 10);
 const FREE_ROOM_PRIZE_PC = 5; // Prêmio mínimo seguro para salas gratuitas
 
@@ -152,43 +244,144 @@ function shuffle(arr) {
   return c;
 }
 
-// Gerador Infinito Anti-Decoreba (garante 10-15 perguntas inéditas SEMPRE)
-function genDynamicQ(category) {
-  const uid = 'DYN-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(1000 + Math.random() * 8999);
-  const mode = Math.floor(Math.random() * 6);
-  if (category === 'Tecnologia & IA' || mode === 0) {
-    const exp = 4 + Math.floor(Math.random() * 8);
-    const val = Math.pow(2, exp);
-    return { uid, c: category, p: `[Dinâmica] Quantas combinações cabem em ${exp} bits (2^${exp})?`, o: [String(val), String(val/2), String(val*2), String(val+16)], a: 0, e: `2 elevado a ${exp} = ${val}.` };
+// ==================== MOTOR COMBINATÓRIO DE MILHARES DE PERGUNTAS SEM REPETIÇÃO ====================
+const FACT_TABLES = {
+  capitaisBR: [
+    ['Ceará','Fortaleza'],['Bahia','Salvador'],['Pernambuco','Recife'],['Amazonas','Manaus'],['Pará','Belém'],
+    ['Minas Gerais','Belo Horizonte'],['Paraná','Curitiba'],['Rio Grande do Sul','Porto Alegre'],['Santa Catarina','Florianópolis'],
+    ['Goiás','Goiânia'],['Maranhão','São Luís'],['Piauí','Teresina'],['Rio Grande do Norte','Natal'],['Paraíba','João Pessoa'],
+    ['Alagoas','Maceió'],['Sergipe','Aracaju'],['Espírito Santo','Vitória'],['Mato Grosso','Cuiabá'],['Mato Grosso do Sul','Campo Grande'],
+    ['Tocantins','Palmas'],['Rondônia','Porto Velho'],['Acre','Rio Branco'],['Amapá','Macapá'],['Roraima','Boa Vista']
+  ],
+  capitaisMundo: [
+    ['Japão','Tóquio'],['Austrália','Camberra'],['Canadá','Ottawa'],['Suíça','Berna'],['Turquia','Ancara'],
+    ['Argentina','Buenos Aires'],['Chile','Santiago'],['Colômbia','Bogotá'],['Peru','Lima'],['México','Cidade do México'],
+    ['Portugal','Lisboa'],['Espanha','Madri'],['Itália','Roma'],['Alemanha','Berlim'],['França','Paris'],
+    ['Egito','Cairo'],['Marrocos','Rabat'],['África do Sul','Pretória'],['Coreia do Sul','Seul'],['Índia','Nova Déli'],
+    ['Grécia','Atenas'],['Noruega','Oslo'],['Suécia','Estocolmo'],['Polônia','Varsóvia'],['Irlanda','Dublin']
+  ],
+  elementosQuimicos: [
+    ['Au','Ouro'],['Ag','Prata'],['Fe','Ferro'],['Cu','Cobre'],['Na','Sódio'],['K','Potássio'],['Ca','Cálcio'],
+    ['Hg','Mercúrio'],['Pb','Chumbo'],['Sn','Estanho'],['O','Oxigênio'],['N','Nitrogênio'],['H','Hidrogênio'],
+    ['He','Hélio'],['C','Carbono'],['Cl','Cloro'],['Al','Alumínio'],['Zn','Zinco'],['Mg','Magnésio'],['P','Fósforo']
+  ],
+  autoresObras: [
+    ['Dom Casmurro','Machado de Assis'],['Vidas Secas','Graciliano Ramos'],['Grande Sertão: Veredas','Guimarães Rosa'],
+    ['O Cortiço','Aluísio Azevedo'],['Iracema','José de Alencar'],['Capitães da Areia','Jorge Amado'],
+    ['A Hora da Estrela','Clarice Lispector'],['Memórias Póstumas de Brás Cubas','Machado de Assis'],
+    ['O Auto da Compadecida','Ariano Suassuna'],['Os Sertões','Euclides da Cunha'],['O Quinze','Rachel de Queiroz'],
+    ['Macunaíma','Mário de Andrade'],['1984','George Orwell'],['O Pequeno Príncipe','Antoine de Saint-Exupéry'],
+    ['Dom Quixote','Miguel de Cervantes'],['A Divina Comédia','Dante Alighieri']
+  ],
+  siglasTech: [
+    ['HTTP','HyperText Transfer Protocol'],['HTML','HyperText Markup Language'],['CSS','Cascading Style Sheets'],
+    ['SQL','Structured Query Language'],['API','Application Programming Interface'],['CPU','Central Processing Unit'],
+    ['RAM','Random Access Memory'],['SSD','Solid State Drive'],['DNS','Domain Name System'],['VPN','Virtual Private Network'],
+    ['JWT','JSON Web Token'],['URL','Uniform Resource Locator'],['PDF','Portable Document Format'],['USB','Universal Serial Bus']
+  ],
+  copasFutebol: [
+    ['1958','Brasil'],['1962','Brasil'],['1966','Inglaterra'],['1970','Brasil'],['1974','Alemanha'],
+    ['1978','Argentina'],['1982','Itália'],['1986','Argentina'],['1990','Alemanha'],['1994','Brasil'],
+    ['1998','França'],['2002','Brasil'],['2006','Itália'],['2010','Espanha'],['2014','Alemanha'],
+    ['2018','França'],['2022','Argentina']
+  ],
+  deusesMitologia: [
+    ['Zeus','Rei dos deuses e dos raios (Grécia)'],['Poseidon','Deus dos mares (Grécia)'],['Hades','Deus do submundo (Grécia)'],
+    ['Atena','Deusa da sabedoria e estratégia (Grécia)'],['Apolo','Deus do sol e da música (Grécia)'],['Ares','Deus da guerra (Grécia)'],
+    ['Odin','Pai de todos os deuses (Nórdica)'],['Thor','Deus do trovão (Nórdica)'],['Loki','Deus da trapaça (Nórdica)'],
+    ['Anúbis','Deus dos mortos com cabeça de chacal (Egito)'],['Rá','Deus do Sol (Egito)'],['Hórus','Deus dos céus com cabeça de falcão (Egito)']
+  ],
+  datasHistoria: [
+    ['Proclamação da República no Brasil','1889'],['Independência do Brasil','1822'],['Abolição da Escravatura (Lei Áurea)','1888'],
+    ['Queda do Muro de Berlim','1989'],['Chegada do Homem à Lua','1969'],['Fim da Segunda Guerra Mundial','1945'],
+    ['Início da Primeira Guerra Mundial','1914'],['Promulgação da Constituição Brasileira atual','1988'],
+    ['Semana de Arte Moderna em São Paulo','1922'],['Descobrimento do Brasil pelos portugueses','1500'],
+    ['Revolução Francesa','1789'],['Criação do Plano Real no Brasil','1994']
+  ]
+};
+
+function buildFactQuestion(tableKey, uidPrefix, category, promptFn) {
+  const rows = FACT_TABLES[tableKey];
+  const idx = Math.floor(Math.random() * rows.length);
+  const [left, right] = rows[idx];
+  const distractors = shuffle(rows.filter((_, i) => i !== idx).map(r => r[1])).filter((v, i, a) => v !== right && a.indexOf(v) === i).slice(0, 3);
+  return {
+    uid: `${uidPrefix}-${idx}-${Math.floor(Math.random()*999)}`,
+    c: category,
+    p: promptFn(left),
+    o: [right, ...distractors],
+    a: 0,
+    e: `Resposta correta: ${right} (${left}).`
+  };
+}
+
+function genCombinatorialQ(category, usedPrompts) {
+  for (let tries = 0; tries < 12; tries++) {
+    let q = null;
+    const roll = Math.floor(Math.random() * 14);
+    if ((category === 'História & Geografia' || category === 'Atualidades & Brasil') && roll < 5) {
+      q = buildFactQuestion('capitaisBR', 'CAPBR', category, est => `Qual é a capital oficial do estado brasileiro de ${est}?`);
+    } else if ((category === 'Curiosidades do Mundo' || category === 'História & Geografia') && roll < 8) {
+      q = buildFactQuestion('capitaisMundo', 'CAPWD', category, pais => `Qual é a capital oficial do país ${pais}?`);
+    } else if (category === 'Ciência & Natureza' && roll < 7) {
+      q = buildFactQuestion('elementosQuimicos', 'QUIM', category, sim => `Na Tabela Periódica, o símbolo "${sim}" representa qual elemento químico?`);
+    } else if ((category === 'Português & Literatura' || category === 'ENEM & Concursos') && roll < 7) {
+      q = buildFactQuestion('autoresObras', 'LIT', category, obra => `Quem é o autor(a) da obra clássica "${obra}"?`);
+    } else if (category === 'Tecnologia & IA' && roll < 7) {
+      q = buildFactQuestion('siglasTech', 'TECH', category, sg => `Em Tecnologia da Informação, o que significa a sigla "${sg}"?`);
+    } else if (category === 'Futebol & Esportes' && roll < 8) {
+      q = buildFactQuestion('copasFutebol', 'COPA', category, ano => `Qual seleção conquistou a Copa do Mundo da FIFA de ${ano}?`);
+    } else if (category === 'Mitologia & Fantasia' && roll < 8) {
+      q = buildFactQuestion('deusesMitologia', 'MITO', category, deus => `Na mitologia, quem é "${deus}"?`);
+    } else if ((category === 'História & Geografia' || category === 'ENEM & Concursos') && roll < 11) {
+      q = buildFactQuestion('datasHistoria', 'HIST', category, ev => `Em que ano histórico ocorreu: ${ev}?`);
+    } else if (roll === 8 || category === 'Finanças & Negócios' || category === 'Empreendedorismo') {
+      const cap = (2 + Math.floor(Math.random() * 25)) * 100;
+      const rate = [5, 10, 12, 15, 20, 25][Math.floor(Math.random() * 6)];
+      const profit = Math.round((cap * rate) / 100);
+      const tot = cap + profit;
+      q = { uid: 'FIN-' + cap + '-' + rate, c: category, p: `Um investimento de R$ ${cap},00 com lucro de ${rate}% resulta em qual valor final?`, o: [`R$ ${tot},00`, `R$ ${tot+50},00`, `R$ ${tot-30},00`, `R$ ${cap+rate},00`], a: 0, e: `${rate}% de R$ ${cap} = R$ ${profit}. Total: R$ ${tot},00.` };
+    } else if (roll === 9 || category === 'Lógica & Matemática') {
+      const a = 3 + Math.floor(Math.random() * 19);
+      const b = 2 + Math.floor(Math.random() * 12);
+      const c = 5 + Math.floor(Math.random() * 25);
+      const ans = a * b + c;
+      q = { uid: 'MAT-' + a + '-' + b + '-' + c, c: category, p: `Qual o resultado exato da expressão: (${a} × ${b}) + ${c}?`, o: [String(ans), String(ans + b), String(ans - 3), String(a * (b + 1))], a: 0, e: `${a} × ${b} = ${a*b}; somando ${c} = ${ans}.` };
+    } else if (roll === 10) {
+      const exp = 4 + Math.floor(Math.random() * 8);
+      const val = Math.pow(2, exp);
+      q = { uid: 'BIN-' + exp, c: category, p: `Quantos valores distintos cabem em ${exp} bits em binário (2^${exp})?`, o: [String(val), String(val/2), String(val*2), String(val+16)], a: 0, e: `2 elevado a ${exp} = ${val}.` };
+    } else if (roll === 11) {
+      const cel = 12 + Math.floor(Math.random() * 78);
+      const k = cel + 273;
+      q = { uid: 'KEL-' + cel, c: category, p: `A temperatura de ${cel} °C equivale aproximadamente a quantos Kelvin (K)?`, o: [`${k} K`, `${k-20} K`, `${k+15} K`, `${cel+100} K`], a: 0, e: `${cel} + 273 ≈ ${k} K.` };
+    } else if (roll === 12) {
+      const v = [40, 50, 60, 80, 90, 100, 120][Math.floor(Math.random() * 7)];
+      const h = 2 + Math.floor(Math.random() * 6);
+      const d = v * h;
+      q = { uid: 'VEL-' + v + '-' + h, c: category, p: `Um veículo a ${v} km/h constantes durante ${h} horas percorre quantos quilômetros?`, o: [`${d} km`, `${d+30} km`, `${d-20} km`, `${v+h} km`], a: 0, e: `Distância = ${v} × ${h} = ${d} km.` };
+    } else {
+      const tables = Object.keys(FACT_TABLES);
+      const tk = tables[Math.floor(Math.random() * tables.length)];
+      const prompts = {
+        capitaisBR: x => `Qual é a capital do estado brasileiro de ${x}?`,
+        capitaisMundo: x => `Qual é a capital do país ${x}?`,
+        elementosQuimicos: x => `Qual elemento químico tem símbolo "${x}"?`,
+        autoresObras: x => `Quem escreveu "${x}"?`,
+        siglasTech: x => `O que significa a sigla "${x}" em tecnologia?`,
+        copasFutebol: x => `Quem venceu a Copa do Mundo da FIFA de ${x}?`,
+        deusesMitologia: x => `Quem é "${x}" na mitologia?`,
+        datasHistoria: x => `Em que ano ocorreu: ${x}?`
+      };
+      q = buildFactQuestion(tk, 'MIX', category, prompts[tk]);
+    }
+    if (q && !usedPrompts.has(q.p)) {
+      usedPrompts.add(q.p);
+      return q;
+    }
   }
-  if (category === 'Finanças & Negócios' || category === 'Empreendedorismo' || mode === 1) {
-    const cap = (2 + Math.floor(Math.random() * 18)) * 100;
-    const rate = [5, 10, 15, 20, 25][Math.floor(Math.random() * 5)];
-    const tot = cap + Math.round((cap * rate) / 100);
-    return { uid, c: category, p: `[Dinâmica] R$ ${cap},00 com lucro de ${rate}% vira qual valor total?`, o: [`R$ ${tot},00`, `R$ ${tot+50},00`, `R$ ${tot-30},00`, `R$ ${cap+rate},00`], a: 0, e: `${rate}% de ${cap} = ${(cap*rate)/100}; total R$ ${tot},00.` };
-  }
-  if (category === 'Ciência & Natureza' || category === 'Astronomia & Espaço' || mode === 2) {
-    const cel = 10 + Math.floor(Math.random() * 85);
-    const k = cel + 273;
-    return { uid, c: category, p: `[Dinâmica] ${cel} °C equivale aproximadamente a quantos Kelvin (K)?`, o: [`${k} K`, `${k-20} K`, `${k+15} K`, `${cel+100} K`], a: 0, e: `${cel} + 273 ≈ ${k} K.` };
-  }
-  if (mode === 3) {
-    const v = [40, 60, 80, 100, 120][Math.floor(Math.random() * 5)];
-    const h = 2 + Math.floor(Math.random() * 5);
-    const dist = v * h;
-    return { uid, c: category, p: `[Dinâmica] A ${v} km/h constantes durante ${h} horas, qual distância é percorrida?`, o: [`${dist} km`, `${dist+40} km`, `${dist-20} km`, `${v+h} km`], a: 0, e: `Distância = ${v} × ${h} = ${dist} km.` };
-  }
-  if (mode === 4) {
-    const a = 3 + Math.floor(Math.random() * 15);
-    const r = 3 + Math.floor(Math.random() * 9);
-    const seq = [a, a + r, a + r * 2, a + r * 3];
-    const next = a + r * 4;
-    return { uid, c: category, p: `[Dinâmica] Qual o próximo número da sequência: ${seq.join(', ')}, ...?`, o: [String(next), String(next+r), String(next-2), String(next+4)], a: 0, e: `Razão +${r}: ${seq[3]} + ${r} = ${next}.` };
-  }
-  const pct = [10, 15, 20, 25, 50][Math.floor(Math.random() * 5)];
-  const base = (2 + Math.floor(Math.random() * 20)) * 20;
-  const res = Math.round((base * pct) / 100);
-  return { uid, c: category, p: `[Dinâmica] Quanto é exatamente ${pct}% de ${base} PayCoins?`, o: [`${res} PC`, `${res+10} PC`, `${Math.max(4,res-5)} PC`, `${res*2} PC`], a: 0, e: `${pct}% de ${base} = ${res} PC.` };
+  const a = 10 + Math.floor(Math.random() * 90), b = 10 + Math.floor(Math.random() * 90);
+  return { uid: 'DYN-' + Date.now() + '-' + a, c: category, p: `Quanto é ${a} + ${b}?`, o: [String(a+b), String(a+b+10), String(a+b-5), String(a+b+2)], a: 0, e: `${a} + ${b} = ${a+b}.` };
 }
 
 function pickQuestions(category, count, userIds) {
@@ -196,14 +389,19 @@ function pickQuestions(category, count, userIds) {
   userIds.forEach(id => { const s = seenByUser.get(id); if (s) s.forEach(q => seen.add(q)); });
   const isAll = category === 'Aleatório (Todos os Temas)';
   const matching = STATIC_QS.filter(q => (isAll || q.c === category) && !seen.has(q.uid));
-  const fallbackOther = STATIC_QS.filter(q => !seen.has(q.uid) && !matching.includes(q));
-  const chosen = shuffle(matching).slice(0, Math.max(0, count - 2));
-  if (isAll && chosen.length < count - 2) {
-    chosen.push(...shuffle(fallbackOther).slice(0, (count - 2) - chosen.length));
+  const chosen = shuffle(matching).slice(0, Math.max(0, count - 3));
+  const usedPrompts = new Set(chosen.map(x => x.p));
+
+  while (chosen.length < count) {
+    chosen.push(genCombinatorialQ(category, usedPrompts));
   }
-  while (chosen.length < count) chosen.push(genDynamicQ(category));
   chosen.forEach(q => {
-    if (!q.uid.startsWith('DYN-')) userIds.forEach(id => { if (seenByUser.has(id)) seenByUser.get(id).add(q.uid); });
+    if (!q.uid.startsWith('DYN-')) {
+      userIds.forEach(id => {
+        if (seenByUser.has(id)) seenByUser.get(id).add(q.uid);
+        syncSeenToDB(id, q.uid);
+      });
+    }
   });
   return shuffle(chosen).map(item => {
     const opts = shuffle(item.o.map((t, i) => ({ t, ok: i === item.a })));
@@ -257,6 +455,7 @@ function lobbySnap() {
 function pushTx(userId, desc, amount_pc) {
   if (!ledgerByUser.has(userId)) ledgerByUser.set(userId, []);
   ledgerByUser.get(userId).unshift({ desc, amount_pc, at: new Date().toISOString() });
+  syncTxToDB(userId, desc, amount_pc);
 }
 
 function sortBoard(room) {
@@ -366,6 +565,7 @@ function finishMatch(room) {
           if (room.entryPC > 0) u.coins_redeemable += wonPC;
           pushTx(u.id, `Prêmio ${row.pos}º — ${room.name}`, wonPC);
         }
+        syncUserToDB(u);
         io.to(p.socketId).emit('wallet:update', u);
       }
       io.to(p.socketId).emit('match:finished', { roomName: room.name, totalPlayers: ranking.length, ranking: top15, myPos: row.pos, myScore: row.score, wonPC, disqualified: p.disqualified, reviewLog: p.reviewLog });
@@ -433,6 +633,7 @@ app.post('/api/register', (req, res) => {
   usersById.set(u.id, u);
   seenByUser.set(u.id, new Set());
   pushTx(u.id, 'Bônus de Boas-Vindas (Conta Verificada)', 500);
+  syncUserToDB(u);
 
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, u.id);
@@ -469,6 +670,7 @@ app.post('/api/daily-bonus', (req, res) => {
   if (u.lastDaily === today) return res.status(400).json({ error: 'Você já resgatou o bônus diário hoje!' });
   u.lastDaily = today; u.coins_total += 10; u.xp += 30; u.level = 1 + Math.floor(u.xp / 250);
   pushTx(u.id, 'Bônus Diário (+10 PC)', 10);
+  syncUserToDB(u);
   res.json({ user: u, ledger: ledgerByUser.get(u.id) || [] });
 });
 
@@ -484,6 +686,7 @@ app.post('/api/pix/deposit', (req, res) => {
   if (!u || pc <= 0) return res.status(400).json({ error: 'Dados inválidos.' });
   u.coins_total += pc;
   pushTx(u.id, `Recarga Pix (+${pc} PC)`, pc);
+  syncUserToDB(u);
   res.json({ user: u, ledger: ledgerByUser.get(u.id) || [] });
 });
 
@@ -497,6 +700,7 @@ app.post('/api/pix/withdraw', (req, res) => {
   if (pc < 100 || u.coins_redeemable < pc) return res.status(400).json({ error: 'Mínimo 100 PC resgatáveis (ganhos em partidas).' });
   u.coins_total -= pc; u.coins_redeemable -= pc;
   pushTx(u.id, `Resgate Pix (${req.body.pixKey})`, -pc);
+  syncUserToDB(u);
   res.json({ transfer: { amountBRL: pc / 10 }, user: u, ledger: ledgerByUser.get(u.id) || [] });
 });
 
@@ -653,7 +857,7 @@ io.on('connection', socket => {
       const fromRed = Math.max(0, r.entryPC - nonRed);
       u.coins_total -= r.entryPC; u.coins_redeemable = Math.max(0, u.coins_redeemable - fromRed);
       pushTx(u.id, `Entrada — ${r.name}`, -r.entryPC);
-      socket.emit('wallet:update', u);
+      syncUserToDB(u); socket.emit('wallet:update', u);
     }
     r.players.push({ userId: u.id, socketId: socket.id, username: u.username, isBot: false, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] });
     socket.join(r.id); socket.data.roomId = r.id;
@@ -670,7 +874,7 @@ io.on('connection', socket => {
     if (idx === -1) return;
     r.players.splice(idx, 1); socket.leave(r.id);
     const u = usersById.get(socket.data.userId);
-    if (u && r.entryPC > 0) { u.coins_total += r.entryPC; pushTx(u.id, `Estorno — ${r.name}`, r.entryPC); socket.emit('wallet:update', u); }
+    if (u && r.entryPC > 0) { u.coins_total += r.entryPC; pushTx(u.id, `Estorno — ${r.name}`, r.entryPC); syncUserToDB(u); socket.emit('wallet:update', u); }
     io.to(r.id).emit('room:state', { roomId: r.id, name: r.name, category: r.category, maxPlayers: r.maxPlayers, qCount: r.qCount, entryPC: r.entryPC, economy: r.economy, status: r.status, players: r.players.slice(0, 20), totalJoined: r.players.length });
     io.emit('lobby:update', lobbySnap());
   });
@@ -782,4 +986,6 @@ io.on('connection', socket => {
 });
 
 const PORT = Number(process.env.PORT || 3000);
-server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.0 (Login Seguro + Filtro Ultra) rodando na porta ${PORT}`));
+initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.1 (Supabase + Milhares de Perguntas) rodando na porta ${PORT}`));
+});
