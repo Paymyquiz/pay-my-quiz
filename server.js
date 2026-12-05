@@ -42,8 +42,10 @@ async function initSupabaseDB() {
       matches_played INT NOT NULL DEFAULT 0,
       xp INT NOT NULL DEFAULT 0,
       level INT NOT NULL DEFAULT 1,
-      last_daily TEXT
+      last_daily TEXT,
+      birth_date TEXT
     );
+    ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS birth_date TEXT;
     CREATE TABLE IF NOT EXISTS pmq_seen (
       user_id TEXT NOT NULL,
       q_uid TEXT NOT NULL,
@@ -74,7 +76,7 @@ async function initSupabaseDB() {
       cpfHash: r.cpf_hash, cpfMasked: r.cpf_masked, passwordHash: r.password_hash,
       termsAcceptedAt: r.terms_accepted_at, termsAcceptedIp: r.terms_accepted_ip,
       coins_total: r.coins_total, coins_redeemable: r.coins_redeemable,
-      wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily
+      wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date
     };
     usersByEmail.set(u.email, u);
     usersByName.set(u.username.toLowerCase(), u);
@@ -98,9 +100,10 @@ async function initSupabaseDB() {
 function syncUserToDB(u) {
   if (!pgPool || !u) return;
   pgPool.query(`
-    INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+    INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily, birth_date)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
     ON CONFLICT (id) DO UPDATE SET
+      password_hash = EXCLUDED.password_hash,
       coins_total = EXCLUDED.coins_total,
       coins_redeemable = EXCLUDED.coins_redeemable,
       wins = EXCLUDED.wins,
@@ -108,7 +111,7 @@ function syncUserToDB(u) {
       xp = EXCLUDED.xp,
       level = EXCLUDED.level,
       last_daily = EXCLUDED.last_daily
-  `, [u.id, u.username, u.fullName, u.email, u.cpfHash, u.cpfMasked, u.passwordHash, u.termsAcceptedAt, u.termsAcceptedIp, u.coins_total, u.coins_redeemable, u.wins, u.matches_played, u.xp, u.level, u.lastDaily]).catch(e => console.error('[DB syncUser]', e.message));
+  `, [u.id, u.username, u.fullName, u.email, u.cpfHash, u.cpfMasked, u.passwordHash, u.termsAcceptedAt, u.termsAcceptedIp, u.coins_total, u.coins_redeemable, u.wins, u.matches_played, u.xp, u.level, u.lastDaily, u.birthDate || null]).catch(e => console.error('[DB syncUser]', e.message));
 }
 
 function syncSeenToDB(userId, qUid) {
@@ -313,6 +316,65 @@ const FACT_TABLES = {
     ['Início da Primeira Guerra Mundial','1914'],['Promulgação da Constituição Brasileira atual','1988'],
     ['Semana de Arte Moderna em São Paulo','1922'],['Descobrimento do Brasil pelos portugueses','1500'],
     ['Revolução Francesa','1789'],['Criação do Plano Real no Brasil','1994']
+  ],
+  cinemaSeries: [
+    ['Titanic (1997)','James Cameron'],['Avatar (2009)','James Cameron'],['Jurassic Park (1993)','Steven Spielberg'],
+    ['A Lista de Schindler','Steven Spielberg'],['Interestelar (2014)','Christopher Nolan'],['A Origem / Inception','Christopher Nolan'],
+    ['Oppenheimer (2023)','Christopher Nolan'],['Pulp Fiction (1994)','Quentin Tarantino'],['Parasita (2019)','Bong Joon-ho'],
+    ['Cidade de Deus (2002)','Fernando Meirelles'],['Tropa de Elite (2007)','José Padilha'],['O Poderoso Chefão','Francis Ford Coppola'],
+    ['O Senhor dos Anéis','Peter Jackson'],['Matrix (1999)','Irmãs Wachowski'],['Clube da Luta (1999)','David Fincher'],
+    ['Coringa (2019)','Todd Phillips'],['Vingadores: Ultimato','Irmãos Russo'],['Toy Story (1995)','John Lasseter']
+  ],
+  musicaArtes: [
+    ['Mona Lisa','Leonardo da Vinci'],['A Noite Estrelada','Vincent van Gogh'],['Guernica','Pablo Picasso'],
+    ['A Persistência da Memória','Salvador Dalí'],['Abaporu','Tarsila do Amaral'],['O Grito','Edvard Munch'],
+    ['Bohemian Rhapsody','Queen'],['Thriller','Michael Jackson'],['Garota de Ipanema','Tom Jobim e Vinícius de Moraes'],
+    ['Asa Branca','Luiz Gonzaga'],['Evidências','Chitãozinho & Xororó'],['Tempo Perdido','Legião Urbana'],
+    ['Aquarela do Brasil','Ary Barroso'],['Imagine','John Lennon'],['Smells Like Teen Spirit','Nirvana']
+  ],
+  gastronomia: [
+    ['Feijoada','Brasil'],['Paella','Espanha'],['Sushi','Japão'],['Pizza Margherita','Itália'],
+    ['Croissant','França'],['Tacos al Pastor','México'],['Ceviche','Peru'],['Churrasco Gaúcho','Brasil'],
+    ['Hambúrguer Clássico','Estados Unidos'],['Pad Thai','Tailândia'],['Bacalhau à Brás','Portugal'],
+    ['Acarajé','Bahia (Brasil)'],['Pão de Queijo','Minas Gerais (Brasil)'],['Baião de Dois','Nordeste (Brasil)']
+  ],
+  culturaPopGames: [
+    ['Mario','Nintendo'],['Sonic','Sega'],['Master Chief (Halo)','Xbox / Microsoft'],['Kratos (God of War)','PlayStation / Sony'],
+    ['Pikachu','Pokémon'],['Link (Zelda)','Nintendo'],['Geralt de Rívia','The Witcher'],['Steve','Minecraft'],
+    ['Cloud Strife','Final Fantasy VII'],['Leon S. Kennedy','Resident Evil'],['Arthur Morgan','Red Dead Redemption 2'],
+    ['Ellie','The Last of Us'],['Sub-Zero','Mortal Kombat'],['Ryu','Street Fighter'],['Pac-Man','Bandai Namco']
+  ],
+  saudeCorpo: [
+    ['Pâncreas','Produz insulina para regular a glicose'],['Coração','Bombeia sangue por todo o organismo'],
+    ['Fígado','Produz bile e filtra toxinas do sangue'],['Pulmões','Realizam trocas gasosas (O2 e CO2)'],
+    ['Rins','Filtram o sangue e produzem urina'],['Fêmur','Maior osso do corpo humano'],
+    ['Pele','Maior órgão do corpo humano'],['Hemoglobina','Proteína que transporta oxigênio nas hemácias'],
+    ['Mitocôndria','Produz energia (ATP) nas células'],['Vitamina D','Sintetizada na pele com exposição solar'],
+    ['Vitamina C','Fortalece imunidade e auxilia absorção de ferro'],['Plaquetas','Atuam na coagulação do sangue']
+  ],
+  direitoCidadania: [
+    ['Art. 49 do CDC','Direito de arrependimento em 7 dias em compras online'],['LGPD (Lei 13.709/2018)','Proteção de dados pessoais no Brasil'],
+    ['Habeas Corpus','Protege o direito de ir e vir contra ilegalidade'],['Mandado de Segurança','Protege direito líquido e certo'],
+    ['Constituição de 1988','Lei máxima vigente do Brasil'],['CLT','Consolidação das Leis do Trabalho'],
+    ['ECA','Estatuto da Criança e do Adolescente'],['Código Penal','Define crimes e penas no Brasil'],
+    ['STF','Guardião da Constituição Federal'],['Procon','Órgão de proteção e defesa do consumidor'],
+    ['Justiça Eleitoral','Organiza e fiscaliza eleições no Brasil'],['Ministério Público','Defende a ordem jurídica e interesses sociais']
+  ],
+  astronomiaEspaco: [
+    ['Mercúrio','Planeta mais próximo do Sol'],['Vênus','Planeta mais quente do Sistema Solar'],
+    ['Terra','Terceiro planeta a partir do Sol'],['Marte','Conhecido como Planeta Vermelho'],
+    ['Júpiter','Maior planeta do Sistema Solar'],['Saturno','Famoso por seus grandes anéis visíveis'],
+    ['Urano','Planeta gigante gelado com eixo muito inclinado'],['Netuno','Planeta mais distante do Sol'],
+    ['Lua','Satélite natural da Terra'],['Sol','Estrela central do Sistema Solar'],
+    ['Via Láctea','Galáxia onde fica o Sistema Solar'],['Andrômeda','Grande galáxia espiral mais próxima da Via Láctea']
+  ],
+  empreendedorismo: [
+    ['MVP','Produto Mínimo Viável para testar uma ideia rápido'],['CAC','Custo de Aquisição de Cliente'],
+    ['LTV','Valor gerado por um cliente ao longo do tempo'],['ROI','Retorno sobre o Investimento'],
+    ['Pitch','Apresentação curta de um negócio para investidores'],['Churn','Taxa de cancelamento de clientes'],
+    ['MRR','Receita Recorrente Mensal'],['B2B','Negócio que vende para outras empresas'],
+    ['B2C','Negócio que vende direto para o consumidor final'],['Bootstrap','Crescer a empresa com recursos próprios'],
+    ['Pivotar','Mudar a estratégia do produto mantendo a visão'],['MEI','Microempreendedor Individual no Brasil']
   ]
 };
 
@@ -332,117 +394,73 @@ function buildFactQuestion(tableKey, uidPrefix, category, promptFn) {
 }
 
 function genCombinatorialQ(category, usedPrompts) {
-  for (let tries = 0; tries < 12; tries++) {
+  const THEME_TABLES = {
+    'Cinema & Séries': [['cinemaSeries','CINE', x => `Quem dirigiu o filme "${x}"?`]],
+    'Música & Artes': [['musicaArtes','MUS', x => `Qual artista ou banda é responsável pela obra "${x}"?`]],
+    'Gastronomia': [['gastronomia','GAST', x => `De qual país ou região é típico o prato "${x}"?`]],
+    'Cultura Pop & Games': [['culturaPopGames','POP', x => `A qual franquia ou empresa pertence o personagem "${x}"?`]],
+    'Saúde & Corpo Humano': [['saudeCorpo','SAU', x => `Qual é a principal função ou característica de "${x}" no corpo humano?`]],
+    'Direito & Cidadania': [['direitoCidadania','DIR', x => `No Brasil, o que representa "${x}"?`]],
+    'Astronomia & Espaço': [['astronomiaEspaco','AST', x => `Na Astronomia, como se destaca "${x}"?`]],
+    'Empreendedorismo': [['empreendedorismo','EMP', x => `No mundo dos negócios, o que significa "${x}"?`]],
+    'Futebol & Esportes': [['copasFutebol','COPA', x => `Qual seleção venceu a Copa do Mundo da FIFA de ${x}?`]],
+    'Tecnologia & IA': [['siglasTech','TECH', x => `Em Tecnologia, o que significa a sigla "${x}"?`]],
+    'Português & Literatura': [['autoresObras','LIT', x => `Quem escreveu a obra clássica "${x}"?`]],
+    'Ciência & Natureza': [['elementosQuimicos','QUIM', x => `Na Tabela Periódica, o símbolo "${x}" representa qual elemento?`]],
+    'Mitologia & Fantasia': [['deusesMitologia','MITO', x => `Na mitologia, quem é "${x}"?`]],
+    'História & Geografia': [
+      ['datasHistoria','HIST', x => `Em que ano ocorreu: ${x}?`],
+      ['capitaisBR','CAPBR', x => `Qual é a capital do estado brasileiro de ${x}?`],
+      ['capitaisMundo','CAPWD', x => `Qual é a capital do país ${x}?`]
+    ],
+    'Atualidades & Brasil': [['capitaisBR','CAPBR', x => `Qual é a capital oficial de ${x}?`], ['datasHistoria','HIST', x => `Em que ano ocorreu: ${x}?`]],
+    'Curiosidades do Mundo': [['capitaisMundo','CAPWD', x => `Qual é a capital oficial de ${x}?`], ['gastronomia','GAST', x => `De onde é originário o prato "${x}"?`]],
+    'ENEM & Concursos': [['datasHistoria','HIST', x => `Em que ano ocorreu: ${x}?`], ['autoresObras','LIT', x => `Quem é o autor de "${x}"?`], ['direitoCidadania','DIR', x => `O que estabelece "${x}"?`]],
+    'Conhecimentos Gerais': [['capitaisMundo','CAPWD', x => `Qual é a capital de ${x}?`], ['elementosQuimicos','QUIM', x => `Qual elemento tem símbolo "${x}"?`], ['autoresObras','LIT', x => `Quem escreveu "${x}"?`]]
+  };
+
+  for (let tries = 0; tries < 20; tries++) {
     let q = null;
-    const roll = Math.floor(Math.random() * 14);
-    if ((category === 'História & Geografia' || category === 'Atualidades & Brasil') && roll < 5) {
-      q = buildFactQuestion('capitaisBR', 'CAPBR', category, est => `Qual é a capital oficial do estado brasileiro de ${est}?`);
-    } else if ((category === 'Curiosidades do Mundo' || category === 'História & Geografia') && roll < 8) {
-      q = buildFactQuestion('capitaisMundo', 'CAPWD', category, pais => `Qual é a capital oficial do país ${pais}?`);
-    } else if (category === 'Ciência & Natureza' && roll < 7) {
-      q = buildFactQuestion('elementosQuimicos', 'QUIM', category, sim => `Na Tabela Periódica, o símbolo "${sim}" representa qual elemento químico?`);
-    } else if ((category === 'Português & Literatura' || category === 'ENEM & Concursos') && roll < 7) {
-      q = buildFactQuestion('autoresObras', 'LIT', category, obra => `Quem é o autor(a) da obra clássica "${obra}"?`);
-    } else if (category === 'Tecnologia & IA' && roll < 7) {
-      q = buildFactQuestion('siglasTech', 'TECH', category, sg => `Em Tecnologia da Informação, o que significa a sigla "${sg}"?`);
-    } else if (category === 'Futebol & Esportes' && roll < 8) {
-      q = buildFactQuestion('copasFutebol', 'COPA', category, ano => `Qual seleção conquistou a Copa do Mundo da FIFA de ${ano}?`);
-    } else if (category === 'Mitologia & Fantasia' && roll < 8) {
-      q = buildFactQuestion('deusesMitologia', 'MITO', category, deus => `Na mitologia, quem é "${deus}"?`);
-    } else if ((category === 'História & Geografia' || category === 'ENEM & Concursos') && roll < 11) {
-      q = buildFactQuestion('datasHistoria', 'HIST', category, ev => `Em que ano histórico ocorreu: ${ev}?`);
-    } else if (roll === 8 || category === 'Finanças & Negócios' || category === 'Empreendedorismo') {
+    if (THEME_TABLES[category]) {
+      const opts = THEME_TABLES[category];
+      const [tk, pref, fn] = opts[Math.floor(Math.random() * opts.length)];
+      q = buildFactQuestion(tk, pref, category, fn);
+    } else if (category === 'Finanças & Negócios') {
       const cap = (2 + Math.floor(Math.random() * 25)) * 100;
       const rate = [5, 10, 12, 15, 20, 25][Math.floor(Math.random() * 6)];
       const profit = Math.round((cap * rate) / 100);
       const tot = cap + profit;
-      q = { uid: 'FIN-' + cap + '-' + rate, c: category, p: `Um investimento de R$ ${cap},00 com lucro de ${rate}% resulta em qual valor final?`, o: [`R$ ${tot},00`, `R$ ${tot+50},00`, `R$ ${tot-30},00`, `R$ ${cap+rate},00`], a: 0, e: `${rate}% de R$ ${cap} = R$ ${profit}. Total: R$ ${tot},00.` };
-    } else if (roll === 9 || category === 'Lógica & Matemática') {
-      const a = 3 + Math.floor(Math.random() * 19);
-      const b = 2 + Math.floor(Math.random() * 12);
-      const c = 5 + Math.floor(Math.random() * 25);
-      const ans = a * b + c;
-      q = { uid: 'MAT-' + a + '-' + b + '-' + c, c: category, p: `Qual o resultado exato da expressão: (${a} × ${b}) + ${c}?`, o: [String(ans), String(ans + b), String(ans - 3), String(a * (b + 1))], a: 0, e: `${a} × ${b} = ${a*b}; somando ${c} = ${ans}.` };
-    } else if (roll === 10) {
-      const exp = 4 + Math.floor(Math.random() * 8);
-      const val = Math.pow(2, exp);
-      q = { uid: 'BIN-' + exp, c: category, p: `Quantos valores distintos cabem em ${exp} bits em binário (2^${exp})?`, o: [String(val), String(val/2), String(val*2), String(val+16)], a: 0, e: `2 elevado a ${exp} = ${val}.` };
-    } else if (roll === 11) {
-      const cel = 12 + Math.floor(Math.random() * 78);
-      const k = cel + 273;
-      q = { uid: 'KEL-' + cel, c: category, p: `A temperatura de ${cel} °C equivale aproximadamente a quantos Kelvin (K)?`, o: [`${k} K`, `${k-20} K`, `${k+15} K`, `${cel+100} K`], a: 0, e: `${cel} + 273 ≈ ${k} K.` };
-    } else if (roll === 12) {
-      const v = [40, 50, 60, 80, 90, 100, 120][Math.floor(Math.random() * 7)];
-      const h = 2 + Math.floor(Math.random() * 6);
-      const d = v * h;
-      q = { uid: 'VEL-' + v + '-' + h, c: category, p: `Um veículo a ${v} km/h constantes durante ${h} horas percorre quantos quilômetros?`, o: [`${d} km`, `${d+30} km`, `${d-20} km`, `${v+h} km`], a: 0, e: `Distância = ${v} × ${h} = ${d} km.` };
+      q = { uid: 'FIN-' + cap + '-' + rate, c: category, p: `Um investimento de R$ ${cap},00 com rendimento de ${rate}% resulta em quanto?`, o: [`R$ ${tot},00`, `R$ ${tot+50},00`, `R$ ${tot-30},00`, `R$ ${cap+rate},00`], a: 0, e: `${rate}% de R$ ${cap} = R$ ${profit}. Total: R$ ${tot},00.` };
+    } else if (category === 'Lógica & Matemática') {
+      const m = Math.floor(Math.random() * 3);
+      if (m === 0) {
+        const a = 3 + Math.floor(Math.random() * 19), b = 2 + Math.floor(Math.random() * 12), c = 5 + Math.floor(Math.random() * 25);
+        const ans = a * b + c;
+        q = { uid: 'MAT-' + a + '-' + b + '-' + c, c: category, p: `Qual o resultado exato de (${a} × ${b}) + ${c}?`, o: [String(ans), String(ans+b), String(ans-3), String(a*(b+1))], a: 0, e: `${a}×${b}=${a*b}; +${c}=${ans}.` };
+      } else if (m === 1) {
+        const a = 3 + Math.floor(Math.random() * 15), r = 3 + Math.floor(Math.random() * 9);
+        const seq = [a, a+r, a+r*2, a+r*3], next = a+r*4;
+        q = { uid: 'SEQ-' + a + '-' + r, c: category, p: `Qual o próximo termo da sequência: ${seq.join(', ')}, ...?`, o: [String(next), String(next+r), String(next-2), String(next+4)], a: 0, e: `Razão +${r}: ${seq[3]} + ${r} = ${next}.` };
+      } else {
+        const pct = [10, 15, 20, 25, 50][Math.floor(Math.random() * 5)], base = (2 + Math.floor(Math.random() * 20)) * 20, res = Math.round((base*pct)/100);
+        q = { uid: 'PCT-' + pct + '-' + base, c: category, p: `Quanto é exatamente ${pct}% de ${base}?`, o: [String(res), String(res+10), String(Math.max(4,res-5)), String(res*2)], a: 0, e: `${pct}% de ${base} = ${res}.` };
+      }
     } else {
-      const tables = Object.keys(FACT_TABLES);
-      const tk = tables[Math.floor(Math.random() * tables.length)];
-      const prompts = {
-        capitaisBR: x => `Qual é a capital do estado brasileiro de ${x}?`,
-        capitaisMundo: x => `Qual é a capital do país ${x}?`,
-        elementosQuimicos: x => `Qual elemento químico tem símbolo "${x}"?`,
-        autoresObras: x => `Quem escreveu "${x}"?`,
-        siglasTech: x => `O que significa a sigla "${x}" em tecnologia?`,
-        copasFutebol: x => `Quem venceu a Copa do Mundo da FIFA de ${x}?`,
-        deusesMitologia: x => `Quem é "${x}" na mitologia?`,
-        datasHistoria: x => `Em que ano ocorreu: ${x}?`
-      };
-      q = buildFactQuestion(tk, 'MIX', category, prompts[tk]);
+      // Aleatório (Todos os Temas): sorteia qualquer tabela temática!
+      const allCats = Object.keys(THEME_TABLES);
+      const rc = allCats[Math.floor(Math.random() * allCats.length)];
+      const [tk, pref, fn] = THEME_TABLES[rc][0];
+      q = buildFactQuestion(tk, pref, rc, fn);
     }
     if (q && !usedPrompts.has(q.p)) {
       usedPrompts.add(q.p);
       return q;
     }
   }
-  const a = 10 + Math.floor(Math.random() * 90), b = 10 + Math.floor(Math.random() * 90);
-  return { uid: 'DYN-' + Date.now() + '-' + a, c: category, p: `Quanto é ${a} + ${b}?`, o: [String(a+b), String(a+b+10), String(a+b-5), String(a+b+2)], a: 0, e: `${a} + ${b} = ${a+b}.` };
-}
-
-
-// ==================== GERADOR INFINITO DE PERGUNTAS VIA IA (GEMINI API -> SUPABASE) ====================
-const aiGeneratingCats = new Set();
-
-async function generateAIQuestionsBatch(category) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || aiGeneratingCats.has(category)) return;
-  const targetCat = category === 'Aleatório (Todos os Temas)' ? 'Conhecimentos Gerais' : category;
-  aiGeneratingCats.add(category);
-  try {
-    const promptText = `Gere exatamente 12 perguntas inéditas, criativas, precisas e desafiadoras de múltipla escolha em português do Brasil sobre o tema "${targetCat}" para um quiz competitivo. Retorne APENAS um array JSON válido (sem markdown) no formato: [{"p":"Enunciado?","o":["Correta","Errada 1","Errada 2","Errada 3"],"e":"Explicação curta em 1 frase."}]. A alternativa correta DEVE ser sempre o índice 0 de "o".`;
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: promptText }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.9 }
-      })
-    });
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    const data = await resp.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
-    const items = JSON.parse(raw);
-    let added = 0;
-    for (const it of items) {
-      if (!it || !it.p || !Array.isArray(it.o) || it.o.length !== 4 || !it.e) continue;
-      if (STATIC_QS.some(x => x.p.toLowerCase() === it.p.toLowerCase())) continue;
-      const uid = 'AI-' + crypto.randomBytes(4).toString('hex').toUpperCase();
-      STATIC_QS.push({ uid, c: targetCat, p: it.p, o: it.o, a: 0, e: it.e });
-      if (pgPool) {
-        pgPool.query(
-          'INSERT INTO pmq_questions (uid, category, prompt, options, correct_index, explanation) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',
-          [uid, targetCat, it.p, JSON.stringify(it.o), 0, it.e]
-        ).catch(() => {});
-      }
-      added++;
-    }
-    console.log(`[IA] +${added} perguntas inéditas geradas e salvas no Supabase para "${targetCat}" (Total no banco: ${STATIC_QS.length})`);
-  } catch (err) {
-    console.error('[IA Feeder]', err.message);
-  } finally {
-    aiGeneratingCats.delete(category);
-  }
+  // Fallback fiel ao próprio tema se esgotar combinações na mesma rodada
+  const pool = STATIC_QS.filter(x => category === 'Aleatório (Todos os Temas)' || x.c === category);
+  const pick = pool[Math.floor(Math.random() * pool.length)] || STATIC_QS[0];
+  return { ...pick, uid: pick.uid + '-R' + Math.floor(Math.random()*99) };
 }
 
 function pickQuestions(category, count, userIds) {
@@ -531,14 +549,27 @@ function compactBoard(fullBoard) {
   return { top10: fullBoard.slice(0, 10), totalPlayers: fullBoard.length };
 }
 
-function startMatch(room) {
+async function startMatch(room) {
   room.status = 'COUNTDOWN';
-  // AUTO-SPAWN: se era uma sala oficial, já abre outra idêntica vazia no Lobby imediatamente!
   if (room.isOfficial && room.template) spawnOfficialRoom(room.template);
   io.emit('lobby:update', lobbySnap());
 
-  room.questions = pickQuestions(room.category, room.qCount, room.players.map(p => p.userId));
-  io.to(room.id).emit('match:countdown', { message: `🔥 Sala lotada (${room.players.length}/${room.maxPlayers})! Preparando ${room.qCount} perguntas...` });
+  const pids = room.players.map(p => p.userId);
+  const seen = new Set();
+  pids.forEach(id => { const st = seenByUser.get(id); if (st) st.forEach(q => seen.add(q)); });
+  const isAll = room.category === 'Aleatório (Todos os Temas)';
+  const unseenCount = STATIC_QS.filter(q => (isAll || q.c === room.category) && !seen.has(q.uid)).length;
+
+  io.to(room.id).emit('match:countdown', { message: `🔥 Sala lotada (${room.players.length}/${room.maxPlayers})! Preparando ${room.qCount} perguntas fiéis de ${room.category}...` });
+
+  // Se tiver GEMINI_API_KEY e poucas perguntas inéditas do tema, gera +12 da IA ANTES de iniciar (timeout máx 4s)
+  if (unseenCount < room.qCount && process.env.GEMINI_API_KEY) {
+    await Promise.race([
+      generateAIQuestionsBatch(room.category),
+      new Promise(r => setTimeout(r, 4000))
+    ]);
+  }
+  room.questions = pickQuestions(room.category, room.qCount, pids);
   setTimeout(() => {
     room.status = 'IN_PROGRESS';
     room.currentQIndex = 0;
@@ -661,7 +692,7 @@ app.post('/api/register', (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const cpf = String(req.body?.cpf || '').replace(/\D/g, '');
   const birthDate = String(req.body?.birthDate || '');
-  const password = String(req.body?.password || '');
+  const password = String(req.body?.password || '').trim();
   const acceptedTerms = Boolean(req.body?.acceptedTerms);
 
   if (username.length < 3) return res.status(400).json({ error: 'Apelido precisa ter pelo menos 3 letras.' });
@@ -685,7 +716,8 @@ app.post('/api/register', (req, res) => {
     username, fullName, email,
     cpfHash: cHash,
     cpfMasked: `***.***.${cpf.slice(6,9)}-${cpf.slice(9,11)}`,
-    passwordHash: hashPassword(password),
+    birthDate,
+    passwordHash: hashPassword(password.trim()),
     termsAcceptedAt: new Date().toISOString(),
     termsAcceptedIp: String(ip),
     coins_total: 500, coins_redeemable: 0, wins: 0, matches_played: 0, xp: 0, level: 1, lastDaily: null
@@ -715,6 +747,26 @@ app.post('/api/login', (req, res) => {
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, u.id);
   res.json({ token, user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
+});
+
+
+app.post('/api/reset-password', (req, res) => {
+  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+  if (!checkRateLimit(ip)) return res.status(429).json({ error: 'Muitas tentativas. Aguarde 5 minutos.' });
+
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const cpf = String(req.body?.cpf || '').replace(/\D/g, '');
+  const newPassword = String(req.body?.newPassword || '').trim();
+  if (!email || !isValidCPF(cpf)) return res.status(400).json({ error: 'Informe um e-mail e CPF válidos.' });
+  if (newPassword.length < 6) return res.status(400).json({ error: 'A nova senha deve ter no mínimo 6 caracteres.' });
+
+  const u = usersByEmail.get(email);
+  if (!u || u.cpfHash !== hashCpf(cpf)) {
+    return res.status(404).json({ error: 'E-mail ou CPF não conferem com nenhuma conta cadastrada.' });
+  }
+  u.passwordHash = hashPassword(newPassword);
+  syncUserToDB(u);
+  res.json({ ok: true, message: 'Senha redefinida com sucesso! Agora faça login com a nova senha.' });
 });
 
 app.get('/api/me', (req, res) => {
@@ -1049,5 +1101,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.2 (Supabase + IA Perguntas Infinitas) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.3 (Temas Fiéis + Recuperação de Senha) rodando na porta ${PORT}`));
 });
