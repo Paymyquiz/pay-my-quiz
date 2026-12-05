@@ -1089,6 +1089,18 @@ io.on('connection', socket => {
     io.emit('lobby:update', lobbySnap());
   });
 
+  socket.on('room:sync', ({ roomId, userId }) => {
+    const uid = socket.data.userId || userId;
+    if (uid) socket.data.userId = uid;
+    const r = rooms.get(roomId || socket.data.roomId);
+    if (!r) return;
+    socket.join(r.id);
+    if (r.status === 'IN_PROGRESS' && r.questions[r.currentQIndex]) {
+      const q = r.questions[r.currentQIndex];
+      socket.emit('match:question', { roomId: r.id, index: r.currentQIndex, total: r.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: r.timePerQ, board: compactBoard(sortBoard(r)) });
+    }
+  });
+
   socket.on('room:fill_bots', ({ roomId, userId }) => {
     const uid = socket.data.userId || userId;
     if (uid) socket.data.userId = uid;
@@ -1203,5 +1215,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.8 (Sessão & Contas Permanentes no Supabase) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.9 (Arena Blindada + Sync) rodando na porta ${PORT}`));
 });
