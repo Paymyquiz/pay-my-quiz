@@ -514,7 +514,7 @@
             </div>
           </div></div>`;
         document.getElementById('blv').onclick = () => { socket.emit('room:leave', { roomId: r.roomId }); S.room = null; S.view = 'lobby'; render(); };
-        document.getElementById('bfb').onclick = () => socket.emit('room:fill_bots', { roomId: r.roomId });
+        document.getElementById('bfb').onclick = () => socket.emit('room:fill_bots', { roomId: r.roomId, userId: S.user?.id });
       } else if (S.view === 'arena') {
         const q = S.q, rev = S.rev, L = ['A','B','C','D'];
         el.innerHTML = `
