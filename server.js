@@ -97,9 +97,9 @@ async function initSupabaseDB() {
   console.log(`[DB] Supabase PostgreSQL conectado! ${uRes.rows.length} contas, ${sRes.rows.length} vistas e ${qRes.rows.length} perguntas extras carregadas.`);
 }
 
-function syncUserToDB(u) {
+async function syncUserToDB(u) {
   if (!pgPool || !u) return;
-  pgPool.query(`
+  return pgPool.query(`
     INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily, birth_date)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
     ON CONFLICT (id) DO UPDATE SET
@@ -683,7 +683,7 @@ function checkRateLimit(ip) {
   return rec.count <= 15;
 }
 
-app.post('/api/register', (req, res) => {
+app.post('/api/register', async (req, res) => {
   const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
   if (!checkRateLimit(ip)) return res.status(429).json({ error: 'Muitas tentativas. Aguarde 5 minutos.' });
 
@@ -727,28 +727,42 @@ app.post('/api/register', (req, res) => {
   usersById.set(u.id, u);
   seenByUser.set(u.id, new Set());
   pushTx(u.id, 'Bônus de Boas-Vindas (Conta Verificada)', 500);
-  syncUserToDB(u);
+  await syncUserToDB(u);
 
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, u.id);
   res.json({ token, user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
 });
 
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
   const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
   if (!checkRateLimit(ip)) return res.status(429).json({ error: 'Muitas tentativas. Aguarde 5 minutos.' });
 
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
-  const u = usersByEmail.get(email);
+  const ident = String(req.body?.identifier || req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '').trim();
+  let u = usersByEmail.get(ident) || usersByName.get(ident);
+
+  if (!u && pgPool && ident) {
+    try {
+      const q = await pgPool.query('SELECT * FROM pmq_users WHERE LOWER(email) = $1 OR LOWER(username) = $1 LIMIT 1', [ident]);
+      if (q.rows.length) {
+        const r = q.rows[0];
+        u = { id: r.id, username: r.username, fullName: r.full_name, email: r.email, cpfHash: r.cpf_hash, cpfMasked: r.cpf_masked, passwordHash: r.password_hash, termsAcceptedAt: r.terms_accepted_at, termsAcceptedIp: r.terms_accepted_ip, coins_total: r.coins_total, coins_redeemable: r.coins_redeemable, wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date };
+        usersByEmail.set(u.email.toLowerCase(), u);
+        usersByName.set(u.username.toLowerCase(), u);
+        usersById.set(u.id, u);
+        if (!seenByUser.has(u.id)) seenByUser.set(u.id, new Set());
+      }
+    } catch (e) { console.error('[Login DB]', e.message); }
+  }
+
   if (!u || !verifyPassword(password, u.passwordHash)) {
-    return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
+    return res.status(401).json({ error: 'E-mail/apelido ou senha incorretos.' });
   }
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, u.id);
   res.json({ token, user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
 });
-
 
 app.post('/api/reset-password', (req, res) => {
   const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
@@ -939,7 +953,7 @@ io.on('connection', socket => {
     socket.emit('lobby:update', lobbySnap());
   });
 
-  socket.on('room:create', (p, cb) => {
+  socket.on('room:create', (p, cb) => { if (!socket.data.userId && p?.userId) socket.data.userId = p.userId;
     const u = usersById.get(socket.data.userId);
     const cleanRoomName = String(p?.name || 'Sala Aberta').trim().slice(0, 34);
     if (checkModeration(cleanRoomName).blocked) return cb && cb({ ok: false, error: 'Nome de sala impróprio bloqueado pela moderação.' });
@@ -959,10 +973,13 @@ io.on('connection', socket => {
     if (cb) cb({ ok: true, roomId: id });
   });
 
-  socket.on('room:join', ({ roomId }, cb) => {
-    const u = usersById.get(socket.data.userId);
+  socket.on('room:join', ({ roomId, userId }, cb) => {
+    const uid = socket.data.userId || userId;
+    if (uid) socket.data.userId = uid;
+    const u = usersById.get(uid);
     const r = rooms.get(roomId);
-    if (!u || !r) return cb && cb({ ok: false, error: 'Sala indisponível.' });
+    if (!u) return cb && cb({ ok: false, error: 'Sessão expirada — atualize e entre novamente.' });
+    if (!r) return cb && cb({ ok: false, error: 'Esta sala já fechou! Escolha outra sala aberta.' });
     if (r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Esta sala já começou! Escolha a nova sala aberta.' });
     if (r.players.some(x => x.userId === u.id)) { socket.join(r.id); return cb && cb({ ok: true }); }
     if (u.coins_total < r.entryPC) return cb && cb({ ok: false, error: `Você precisa de ${r.entryPC} PC.` });
@@ -1005,7 +1022,7 @@ io.on('connection', socket => {
     startMatch(r);
   });
 
-  socket.on('match:answer', ({ roomId, selectedIndex }) => {
+  socket.on('match:answer', ({ roomId, selectedIndex, userId }) => { if (!socket.data.userId && userId) socket.data.userId = userId;
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'IN_PROGRESS') return;
     applyAns(r, socket.data.userId, Number(selectedIndex), Date.now() - r.questionStartTs);
@@ -1054,7 +1071,7 @@ io.on('connection', socket => {
     if (cb) cb({ ok: true, channel: { id: ch.id, name: ch.name, isPrivate: ch.isPrivate, messages: ch.messages.slice(-60) } });
   });
 
-  socket.on('chat:send', ({ channelId, text }, cb) => {
+  socket.on('chat:send', ({ channelId, text, userId }, cb) => { if (!socket.data.userId && userId) socket.data.userId = userId;
     const u = usersById.get(socket.data.userId);
     const ch = chatChannels.get(channelId || socket.data.chatChannel || 'global');
     if (!u || !ch) return cb && cb({ ok: false, error: 'Chat indisponível.' });
@@ -1101,5 +1118,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.3 (Temas Fiéis + Recuperação de Senha) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.4 (Fix Salas + Login Email/Apelido) rodando na porta ${PORT}`));
 });
