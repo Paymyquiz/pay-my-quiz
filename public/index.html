@@ -195,6 +195,7 @@
     document.addEventListener('visibilitychange', () => { if (document.hidden) sendBlur(); });
     window.addEventListener('blur', sendBlur);
 
+    socket.on('connect', () => { if (S.user) socket.emit('auth', { userId: S.user.id }); });
     socket.on('lobby:update', r => { S.rooms = r; if (S.view === 'lobby') render(); });
     socket.on('chat:channels_update', list => { S.chatList = list; if (S.view === 'chat') render(); });
     socket.on('chat:message', ({ channelId, msg }) => {
@@ -313,7 +314,7 @@
                   </form>
                 ` : `
                   <form id="lf-login" class="space-y-3 text-xs">
-                    <input id="l-email" type="email" required placeholder="Seu e-mail cadastrado" class="w-full px-4 py-3 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold focus:outline-none focus:border-emerald-400" />
+                    <input id="l-email" type="text" required placeholder="Seu e-mail ou apelido" class="w-full px-4 py-3 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold focus:outline-none focus:border-emerald-400" />
                     <div class="relative">
                       <input id="l-pass" type="password" required minlength="6" placeholder="Sua senha" class="w-full px-4 py-3 pr-11 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold focus:outline-none focus:border-emerald-400" />
                       <button type="button" id="toggle-lpass" class="absolute right-3 top-3 text-base text-purple-300">👁️</button>
@@ -366,7 +367,7 @@
         const lfLogin = document.getElementById('lf-login');
         if (lfLogin) lfLogin.onsubmit = async e => {
           e.preventDefault();
-          const r = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ email: document.getElementById('l-email').value, password: document.getElementById('l-pass').value }) });
+          const r = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ identifier: document.getElementById('l-email').value, password: document.getElementById('l-pass').value }) });
           const d = await r.json();
           if (!r.ok) return toast(d.error, 'danger');
           try { localStorage.setItem('pmq_token', d.token); } catch(_){}
@@ -464,7 +465,7 @@
             </div>
           </div>`;
         document.querySelectorAll('.cbtn').forEach(b => b.onclick = () => { S.cat = b.dataset.c; render(); });
-        document.querySelectorAll('.jbtn').forEach(b => b.onclick = () => socket.emit('room:join', { roomId: b.dataset.j }, r => { if (r && !r.ok) toast(r.error, 'warning'); }));
+        document.querySelectorAll('.jbtn').forEach(b => b.onclick = () => socket.emit('room:join', { roomId: b.dataset.j, userId: S.user?.id }, r => { if (r && !r.ok) toast(r.error, 'warning'); }));
       } else if (S.view === 'create') {
         el.innerHTML = `
           <div class="max-w-lg mx-auto glass rounded-3xl p-6 space-y-4 border border-cyan-400/40 shadow-2xl">
@@ -494,8 +495,8 @@
           </div>`;
         document.getElementById('crf').onsubmit = e => {
           e.preventDefault();
-          socket.emit('room:create', { name: crn.value, category: crc.value, maxPlayers: +crm.value, qCount: +crq.value, entryPC: +cre.value }, res => {
-            if (res.ok) socket.emit('room:join', { roomId: res.roomId }); else toast(res.error, 'danger');
+          socket.emit('room:create', { userId: S.user?.id, name: crn.value, category: crc.value, maxPlayers: +crm.value, qCount: +crq.value, entryPC: +cre.value }, res => {
+            if (res.ok) socket.emit('room:join', { roomId: res.roomId, userId: S.user?.id }); else toast(res.error, 'danger');
           });
         };
       } else if (S.view === 'waiting') {
@@ -543,7 +544,7 @@
               <div id="board" class="space-y-1.5 max-h-80 overflow-y-auto">${boardHtml(q.board)}</div>
             </div>
           </div>`;
-        document.querySelectorAll('.obtn').forEach(b => b.onclick = () => { S.ans = +b.dataset.o; socket.emit('match:answer', { roomId: S.q.roomId, selectedIndex: S.ans }); render(); });
+        document.querySelectorAll('.obtn').forEach(b => b.onclick = () => { S.ans = +b.dataset.o; socket.emit('match:answer', { roomId: S.q.roomId, selectedIndex: S.ans, userId: S.user?.id }); render(); });
       } else if (S.view === 'podium') {
         const d = S.pod;
         el.innerHTML = `
@@ -640,7 +641,7 @@
           const inp = document.getElementById('chat-inp');
           const txt = inp.value.trim();
           if (!txt) return;
-          socket.emit('chat:send', { channelId: S.chatId, text: txt }, res => {
+          socket.emit('chat:send', { channelId: S.chatId, text: txt, userId: S.user?.id }, res => {
             if (!res || !res.ok) { SFX.err(); toast(res?.error || 'Mensagem bloqueada.', 'danger'); }
             else { inp.value = ''; }
           });
