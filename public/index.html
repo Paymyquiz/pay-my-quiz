@@ -2,76 +2,140 @@
 <html lang="pt-BR" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pay My Quiz — Multiplayer Online ao Vivo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Pay My Quiz — Quem sabe mais, ganha mais.</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon-512.jpg" />
+  <meta name="theme-color" content="#10B981" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
   <script src="/socket.io/socket.io.js"></script>
   <style>
-    body { font-family: Inter, system-ui, sans-serif; background: #070B14; color: #F8FAFC; }
-    .glass { background: rgba(15,23,42,.85); backdrop-filter: blur(12px); border: 1px solid rgba(148,163,184,.16); }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #1A0B3B 0%, #090418 55%, #05020D 100%);
+      color: #F8FAFC;
+      padding-bottom: 84px;
+      overflow-x: hidden;
+    }
+    .glass {
+      background: rgba(18, 12, 40, 0.82);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(167, 139, 250, 0.18);
+    }
+    .neon-btn {
+      background: linear-gradient(90deg, #10B981 0%, #06B6D4 100%);
+      box-shadow: 0 8px 24px -6px rgba(16, 185, 129, 0.55);
+    }
+    .gold-glow { box-shadow: 0 0 28px -4px rgba(245, 158, 11, 0.45); }
+    .float-anim { animation: flt 3s ease-in-out infinite; }
+    @keyframes flt { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+    .pulse-live { animation: plive 1.6s infinite; }
+    @keyframes plive { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(1.15); } }
     .noselect { user-select: none; -webkit-user-select: none; }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-thumb { background: #4C1D95; border-radius: 999px; }
   </style>
 </head>
-<body class="min-h-screen flex flex-col bg-[#070B14] text-slate-100">
-  <div id="toasts" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4"></div>
-  <header class="sticky top-0 z-40 border-b border-slate-800 bg-[#070B14]/90 backdrop-blur-md">
-    <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
-      <button id="nav-home" class="flex items-center gap-2 font-extrabold text-base text-white">
-        <span class="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-indigo-600 flex items-center justify-center text-slate-950">⚡</span>
-        <span>Pay My <span class="text-emerald-400">Quiz</span></span>
+<body class="min-h-screen flex flex-col">
+  <div id="toasts" class="fixed top-4 right-4 left-4 sm:left-auto z-50 flex flex-col gap-2 sm:max-w-sm pointer-events-none"></div>
+
+  <!-- Top App Header -->
+  <header class="sticky top-0 z-40 border-b border-purple-500/20 bg-[#090418]/90 backdrop-blur-md">
+    <div class="max-w-6xl mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
+      <button id="nav-home" class="flex items-center gap-2.5 text-left">
+        <img src="/icon-512.jpg" alt="Pay My Quiz" class="w-10 h-10 rounded-xl border border-amber-400/50 shadow-lg object-cover" />
+        <div class="leading-tight">
+          <div class="font-black text-base tracking-tight text-white">Pay My <span class="text-emerald-400">Quiz</span></div>
+          <div class="text-[10px] font-bold text-amber-300 tracking-wide">Quem sabe mais, ganha mais.</div>
+        </div>
       </button>
-      <nav id="main-nav" class="hidden items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
-        <button data-tab="lobby" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-emerald-300 bg-emerald-500/15">Salas</button>
-        <button data-tab="wallet" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white">Carteira</button>
-        <button data-tab="ranking" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white">Ranking</button>
-      </nav>
-      <div id="wallet-pill" class="hidden items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold">
-        <span class="text-amber-300" id="hdr-pc">0 PC</span>
-        <span class="text-slate-600">|</span>
-        <span class="text-emerald-400" id="hdr-red">Resg.: 0 PC</span>
+
+      <div id="hdr-right" class="hidden items-center gap-2">
+        <button id="btn-daily" class="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-[11px] shadow-md active:scale-95">🎁 +10 PC</button>
+        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-950/80 border border-amber-400/40 text-xs font-extrabold">
+          <span class="text-amber-300" id="hdr-pc">0 PC</span>
+          <span class="text-purple-500">|</span>
+          <span class="text-emerald-400 text-[11px]" id="hdr-lvl">Nv.1</span>
+        </div>
       </div>
     </div>
   </header>
-  <main id="app" class="flex-1 max-w-6xl w-full mx-auto px-4 py-6">
-    <div class="max-w-md mx-auto py-12"><div class="glass rounded-2xl p-6 text-center space-y-3 border border-emerald-500/30">
-      <h1 class="text-2xl font-extrabold">Pay My Quiz Online</h1>
-      <p id="boot-msg" class="text-xs text-slate-400">Conectando ao servidor multiplayer...</p>
+
+  <main id="app" class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-5 py-5">
+    <div class="max-w-md mx-auto py-12"><div class="glass rounded-3xl p-7 text-center space-y-3">
+      <img src="/icon-512.jpg" alt="Logo" class="w-24 h-24 mx-auto rounded-2xl gold-glow float-anim" />
+      <h1 class="text-2xl font-black">Pay My Quiz</h1>
+      <p id="boot-msg" class="text-xs text-purple-300">Conectando à arena ao vivo...</p>
     </div></div>
   </main>
-  <div id="modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 p-4"></div>
+
+  <!-- Bottom Play Store App Navigation -->
+  <nav id="bottom-nav" class="hidden fixed bottom-0 inset-x-0 z-40 bg-[#0D0622]/95 backdrop-blur-lg border-t border-purple-500/25 px-2 py-2">
+    <div class="max-w-xl mx-auto grid grid-cols-4 gap-1">
+      <button data-tab="lobby" class="btab flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-emerald-400 bg-emerald-500/15"><span class="text-lg">⚔️</span>Salas</button>
+      <button data-tab="create" class="btab flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-slate-400"><span class="text-lg">➕</span>Criar Sala</button>
+      <button data-tab="wallet" class="btab flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-slate-400"><span class="text-lg">💰</span>Carteira</button>
+      <button data-tab="ranking" class="btab flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-slate-400"><span class="text-lg">🏆</span>Ranking</button>
+    </div>
+  </nav>
 
   <script>
+    if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js').catch(() => {}); }
+
+    const SFX = {
+      ctx: null,
+      tone(f, d, type='sine', v=0.07) {
+        try {
+          if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+          if (this.ctx.state === 'suspended') this.ctx.resume();
+          const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+          o.type = type; o.frequency.value = f; g.gain.value = v;
+          g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + d);
+          o.connect(g); g.connect(this.ctx.destination); o.start(); o.stop(this.ctx.currentTime + d);
+        } catch(e){}
+      },
+      ok() { this.tone(587, .12); setTimeout(() => this.tone(880, .2), 90); if (navigator.vibrate) navigator.vibrate(40); },
+      err() { this.tone(190, .22, 'sawtooth', .06); if (navigator.vibrate) navigator.vibrate([60, 40, 60]); },
+      win() { [523,659,784,1046].forEach((f,i)=>setTimeout(()=>this.tone(f,.22,'triangle',.09), i*100)); }
+    };
+
     const socket = (typeof io !== 'undefined') ? io() : { on(){}, emit(){} };
-    const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0 };
+    const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0, streak:0 };
 
     function toast(msg, type='info') {
       const box = document.getElementById('toasts');
-      const cls = { info:'bg-slate-900 border-slate-700', success:'bg-emerald-950 border-emerald-500', warning:'bg-amber-950 border-amber-500', danger:'bg-rose-950 border-rose-500' }[type] || 'bg-slate-900 border-slate-700';
+      const cls = { info:'bg-purple-950 border-purple-500/60', success:'bg-emerald-950 border-emerald-400', warning:'bg-amber-950 border-amber-400', danger:'bg-rose-950 border-rose-500' }[type] || 'bg-purple-950 border-purple-500';
       const el = document.createElement('div');
-      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-sm font-semibold text-white ${cls}`;
+      el.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-2xl text-xs sm:text-sm font-bold text-white ${cls}`;
       el.textContent = msg; box.appendChild(el); setTimeout(() => el.remove(), 3600);
     }
 
     function updHdr() {
-      const nav = document.getElementById('main-nav'), pill = document.getElementById('wallet-pill');
-      if (!S.user) { nav.classList.add('hidden'); pill.classList.add('hidden'); return; }
-      nav.classList.remove('hidden'); nav.classList.add('flex');
-      pill.classList.remove('hidden'); pill.classList.add('flex');
+      const hr = document.getElementById('hdr-right'), bn = document.getElementById('bottom-nav');
+      if (!S.user) { hr.classList.add('hidden'); bn.classList.add('hidden'); return; }
+      hr.classList.remove('hidden'); hr.classList.add('flex');
+      bn.classList.remove('hidden');
       document.getElementById('hdr-pc').textContent = S.user.coins_total + ' PC';
-      document.getElementById('hdr-red').textContent = 'Resg.: ' + S.user.coins_redeemable + ' PC';
+      document.getElementById('hdr-lvl').textContent = 'Nv.' + (S.user.level || 1);
+      document.querySelectorAll('.btab').forEach(b => {
+        const active = b.dataset.tab === S.view;
+        b.className = active
+          ? 'btab flex flex-col items-center py-1.5 rounded-xl text-[11px] font-extrabold text-emerald-300 bg-emerald-500/20 border border-emerald-400/30'
+          : 'btab flex flex-col items-center py-1.5 rounded-xl text-[11px] font-bold text-slate-400';
+      });
     }
 
-    function sendBlur() { if (S.view === 'arena' && S.room) socket.emit('match:anticheat', { roomId: S.room.roomId, eventType: 'TAB_BLUR' }); }
+    function sendBlur() { if (S.view === 'arena' && S.q) socket.emit('match:anticheat', { roomId: S.q.roomId, eventType: 'TAB_BLUR' }); }
     document.addEventListener('visibilitychange', () => { if (document.hidden) sendBlur(); });
     window.addEventListener('blur', sendBlur);
 
     socket.on('lobby:update', r => { S.rooms = r; if (S.view === 'lobby') render(); });
     socket.on('wallet:update', u => { if (u) { S.user = u; updHdr(); } });
     socket.on('room:state', rs => { S.room = rs; if (rs.status === 'WAITING') { S.view = 'waiting'; render(); } });
-    socket.on('match:countdown', d => toast(d.message, 'success'));
-    socket.on('match:anticheat_alert', d => toast(d.message, d.severity));
-    socket.on('match:board_update', p => { if (S.q) { S.q.players = p; const b = document.getElementById('board'); if (b) b.innerHTML = boardHtml(p); } });
+    socket.on('match:countdown', d => { SFX.ok(); toast(d.message, 'success'); });
+    socket.on('match:anticheat_alert', d => { SFX.err(); toast(d.message, d.severity); });
+    socket.on('match:board_update', b => { if (S.q) { S.q.board = b; const el = document.getElementById('board'); if (el) el.innerHTML = boardHtml(b); } });
 
     socket.on('match:question', q => {
       if (S.tInt) clearInterval(S.tInt);
@@ -80,23 +144,35 @@
       S.tInt = setInterval(() => {
         S.ms = Math.max(0, q.timePerQ * 1000 - (Date.now() - t0));
         const bar = document.getElementById('tbar'), txt = document.getElementById('ttxt');
-        if (bar && txt) { bar.style.width = (S.ms / (q.timePerQ * 1000)) * 100 + '%'; txt.textContent = (S.ms / 1000).toFixed(1) + 's'; }
+        if (bar && txt) {
+          const pct = (S.ms / (q.timePerQ * 1000)) * 100;
+          bar.style.width = pct + '%';
+          bar.className = 'h-full rounded-full ' + (pct > 50 ? 'bg-gradient-to-r from-emerald-400 to-cyan-400' : pct > 25 ? 'bg-amber-400' : 'bg-rose-500');
+          txt.textContent = (S.ms / 1000).toFixed(1) + 's';
+        }
         if (S.ms <= 0) clearInterval(S.tInt);
       }, 60);
     });
 
-    socket.on('match:reveal', d => { if (S.tInt) clearInterval(S.tInt); S.rev = d; if (S.q) S.q.players = d.players; render(); });
-    socket.on('match:finished', d => {
+    socket.on('match:reveal', d => {
       if (S.tInt) clearInterval(S.tInt);
-      S.pod = d; S.room = null; S.view = 'podium'; render();
-      if (d.wonPC > 0 && !d.disqualified && window.confetti) confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
+      S.rev = d; if (S.q) S.q.board = d.board;
+      if (S.ans === d.correctIndex) { S.streak++; SFX.ok(); } else { S.streak = 0; SFX.err(); }
+      render();
     });
 
-    function boardHtml(pl = []) {
-      return pl.map((p, i) => `
-        <div class="flex justify-between items-center p-2.5 rounded-xl border ${p.userId === S.user?.id ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-slate-900 border-slate-800'}">
-          <div class="truncate"><span class="text-xs font-extrabold text-amber-400 mr-2">#${i+1}</span><span class="text-xs font-bold text-white">${p.username}</span><div class="text-[10px] ${p.answeredCurrent ? 'text-emerald-400' : 'text-slate-500'}">${p.answeredCurrent ? '● Respondeu' : '○ Pensando...'}</div></div>
-          <div class="text-right"><div class="text-xs font-extrabold">${p.score}</div>${p.lastDelta ? `<div class="text-[10px] font-bold ${p.lastDelta>0?'text-emerald-400':'text-rose-400'}">${p.lastDelta>0?'+':''}${p.lastDelta}</div>` : ''}</div>
+    socket.on('match:finished', d => {
+      if (S.tInt) clearInterval(S.tInt);
+      S.pod = d; S.room = null; S.view = 'podium'; S.streak = 0; render();
+      if (d.wonPC > 0 && !d.disqualified) { SFX.win(); if (window.confetti) confetti({ particleCount: 110, spread: 80, origin: { y: 0.6 } }); }
+    });
+
+    function boardHtml(b) {
+      const list = b?.top10 || [];
+      return list.map((p, i) => `
+        <div class="flex justify-between items-center p-2.5 rounded-xl border ${p.userId === S.user?.id ? 'bg-emerald-500/20 border-emerald-400' : 'bg-purple-950/60 border-purple-500/20'}">
+          <div class="truncate"><span class="text-xs font-black text-amber-300 mr-2">#${p.pos}</span><span class="text-xs font-bold text-white">${p.username}</span></div>
+          <div class="text-right"><span class="text-xs font-black text-white">${p.score}</span>${p.lastDelta ? `<span class="ml-1.5 text-[10px] font-bold ${p.lastDelta>0?'text-emerald-400':'text-rose-400'}">${p.lastDelta>0?'+':''}${p.lastDelta}</span>` : ''}</div>
         </div>`).join('');
     }
 
@@ -106,154 +182,241 @@
     }
     async function loadLb() { const r = await fetch('/api/leaderboard'); S.lb = await r.json(); render(); }
 
-    function openCreateModal() {
-      const m = document.getElementById('modal');
-      m.innerHTML = `<div class="glass rounded-2xl max-w-md w-full p-6 space-y-3 border border-indigo-500/40">
-        <h3 class="text-lg font-bold">Criar Sala com Amigos</h3>
-        <form id="crf" class="space-y-2.5 text-xs">
-          <input id="crn" required value="Sala dos Amigos" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white" />
-          <select id="crc" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white">${S.categories.map(c=>`<option>${c}</option>`).join('')}</select>
-          <div class="grid grid-cols-2 gap-2">
-            <select id="crm" class="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"><option value="2">2 jogadores</option><option value="4" selected>4 jogadores</option><option value="6">6 jogadores</option><option value="8">8 jogadores</option><option value="10">10 jogadores</option></select>
-            <select id="cre" class="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"><option value="0">Grátis</option><option value="10" selected>10 PC</option><option value="20">20 PC</option><option value="50">50 PC</option></select>
-          </div>
-          <div class="flex gap-2 pt-1"><button type="button" id="crcan" class="flex-1 py-2.5 rounded-xl bg-slate-800 font-bold">Cancelar</button><button type="submit" class="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold">Criar e Entrar</button></div>
-        </form></div>`;
-      m.classList.remove('hidden'); m.classList.add('flex');
-      document.getElementById('crcan').onclick = () => { m.classList.add('hidden'); m.classList.remove('flex'); };
-      document.getElementById('crf').onsubmit = e => {
-        e.preventDefault();
-        socket.emit('room:create', { name: crn.value, category: crc.value, maxPlayers: +crm.value, entryPC: +cre.value }, res => {
-          m.classList.add('hidden'); m.classList.remove('flex');
-          if (res.ok) socket.emit('room:join', { roomId: res.roomId }); else toast(res.error, 'danger');
-        });
-      };
-    }
-
     function render() {
       updHdr();
       const el = document.getElementById('app');
+
       if (S.view === 'login') {
-        el.innerHTML = `<div class="max-w-md mx-auto py-12"><div class="glass rounded-2xl p-6 sm:p-8 space-y-4 border border-emerald-500/30">
-          <h1 class="text-2xl font-extrabold text-center">Pay My Quiz Online</h1>
-          <p class="text-xs text-slate-400 text-center">Escolha seu apelido para jogar ao vivo com seus amigos (você começa com <strong>500 PayCoins</strong> de teste).</p>
-          <form id="lf" class="space-y-3"><input id="lu" required maxlength="24" placeholder="Seu apelido (ex: Joao_CE)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" />
-          <button class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm">Entrar nas Salas ao Vivo</button></form>
-        </div></div>`;
+        el.innerHTML = `
+          <div class="max-w-md mx-auto py-6">
+            <div class="glass rounded-3xl p-7 text-center space-y-5 border border-emerald-400/35 shadow-2xl">
+              <img src="/icon-512.jpg" alt="Pay My Quiz" class="w-28 h-28 mx-auto rounded-3xl border-2 border-amber-400/60 gold-glow float-anim object-cover" />
+              <div>
+                <h1 class="text-3xl font-black tracking-tight text-white">Pay My <span class="text-emerald-400">Quiz</span></h1>
+                <p class="text-sm font-extrabold text-amber-300 mt-1">Quem sabe mais, ganha mais.</p>
+                <p class="text-xs text-purple-200/80 mt-2">Salas de 5 a 100 jogadores • 20 Temas • 100% PayCoins • Comece com <strong>500 PC</strong> de bônus!</p>
+              </div>
+              <form id="lf" class="space-y-3 text-left">
+                <input id="lu" required maxlength="24" placeholder="Digite seu apelido de jogador..." class="w-full px-4 py-3.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-sm text-white font-semibold focus:outline-none focus:border-emerald-400" />
+                <button class="w-full py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-base tracking-wide active:scale-95 transition-transform">🚀 ENTRAR NA ARENA</button>
+              </form>
+            </div>
+          </div>`;
         document.getElementById('lf').onsubmit = async e => {
           e.preventDefault();
           const r = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username: lu.value.trim() }) });
           const d = await r.json();
           if (!r.ok) return toast(d.error, 'danger');
           S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
-          socket.emit('auth', { userId: d.user.id }); S.view = 'lobby'; render();
+          socket.emit('auth', { userId: d.user.id }); SFX.ok(); S.view = 'lobby'; render();
         };
       } else if (S.view === 'lobby') {
         const list = S.cat === 'Todas' ? S.rooms : S.rooms.filter(r => r.category === S.cat);
-        el.innerHTML = `<div class="space-y-5">
-          <div class="glass rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-emerald-500/30">
-            <div><h2 class="text-xl font-extrabold">Salas Multiplayer ao Vivo (100% PayCoins)</h2><p class="text-xs text-slate-300 mt-0.5">A partida começa <strong>automaticamente</strong> assim que a sala atingir a lotação máxima!</p></div>
-            <button id="bcr" class="px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 font-bold text-sm shrink-0">+ Criar Sala com Amigos</button>
-          </div>
-          <div class="flex gap-2 overflow-x-auto pb-1">${['Todas',...S.categories].map(c=>`<button data-c="${c}" class="cbtn shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border ${S.cat===c?'bg-emerald-500 text-slate-950 border-emerald-400':'bg-slate-900 text-slate-300 border-slate-800'}">${c}</button>`).join('')}</div>
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">${list.map(r => {
-            const busy = r.status !== 'WAITING', pct = Math.round((r.currentPlayers / r.maxPlayers) * 100);
-            return `<div class="glass rounded-2xl p-5 flex flex-col justify-between gap-3 border ${r.currentPlayers>0&&!busy?'border-emerald-500/50':'border-slate-800'}">
-              <div><div class="flex justify-between text-[11px] mb-2"><span class="px-2 py-0.5 rounded-full font-bold ${busy?'bg-amber-500/20 text-amber-300':'bg-emerald-500/15 text-emerald-300'}">${busy?'Em andamento':`Na sala: ${r.currentPlayers} / ${r.maxPlayers}`}</span><span class="text-slate-400">${r.timePerQ}s</span></div>
-              <h3 class="font-bold text-base">${r.name}</h3><p class="text-xs text-slate-400">${r.category}</p>
-              <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mt-2.5"><div class="h-full bg-emerald-500" style="width:${pct}%"></div></div></div>
-              <div class="grid grid-cols-2 bg-slate-950/70 p-2.5 rounded-xl text-xs"><div><span class="text-[10px] text-slate-400 block">ENTRADA</span><strong class="text-amber-300">${r.entryPC===0?'GRÁTIS':r.entryPC+' PC'}</strong></div><div class="text-right"><span class="text-[10px] text-slate-400 block">PRÊMIO</span><strong class="text-emerald-400">${r.economy.netPrizePC} PC</strong></div></div>
-              <button data-j="${r.id}" ${busy?'disabled':''} class="jbtn w-full py-2.5 rounded-xl font-bold text-sm ${busy?'bg-slate-800 text-slate-500':'bg-emerald-500 hover:bg-emerald-400 text-slate-950'}">${busy?'Jogando...':`Entrar (${r.currentPlayers}/${r.maxPlayers})`}</button>
-            </div>`;
-          }).join('')}</div></div>`;
-        document.getElementById('bcr').onclick = openCreateModal;
+        el.innerHTML = `
+          <div class="space-y-5">
+            <!-- Hero Banner -->
+            <div class="relative overflow-hidden rounded-3xl bg-gradient-to-r from-fuchsia-700 via-purple-700 to-emerald-600 p-5 sm:p-6 shadow-2xl border border-white/15">
+              <div class="flex items-center justify-between gap-4">
+                <div class="space-y-1.5">
+                  <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/30 text-[11px] font-black text-amber-300">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 pulse-live"></span> ${S.rooms.length} SALAS ABERTAS AGORA
+                  </div>
+                  <h2 class="text-xl sm:text-2xl font-black text-white leading-tight">Quem sabe mais, ganha mais.</h2>
+                  <p class="text-xs text-white/90">Escolha uma arena de 10 a 100 jogadores (10–15 perguntas) ou crie sua própria sala!</p>
+                </div>
+                <img src="/icon-512.jpg" class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border-2 border-amber-300/70 shadow-xl shrink-0 hidden sm:block" />
+              </div>
+            </div>
+
+            <!-- Theme Filter Chips -->
+            <div class="flex gap-2 overflow-x-auto pb-1.5">
+              ${['Todas', ...S.categories].map(c => `
+                <button data-c="${c}" class="cbtn shrink-0 px-3.5 py-2 rounded-2xl text-xs font-extrabold transition-all border ${S.cat===c ? 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 border-white/30 shadow-lg' : 'bg-purple-950/70 text-purple-200 border-purple-500/30'}">${c}</button>
+              `).join('')}
+            </div>
+
+            <!-- Vibrant Play Store Room Cards -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              ${list.map(r => {
+                const pct = Math.min(100, Math.round((r.currentPlayers / r.maxPlayers) * 100));
+                return `
+                  <article class="glass rounded-3xl overflow-hidden flex flex-col justify-between shadow-xl border ${r.featured ? 'border-amber-400/70 gold-glow' : 'border-purple-500/25'}">
+                    <div class="bg-gradient-to-r ${r.grad} p-4 flex items-center justify-between">
+                      <div class="flex items-center gap-2.5">
+                        <span class="w-11 h-11 rounded-2xl bg-black/25 backdrop-blur flex items-center justify-center text-2xl">${r.icon}</span>
+                        <div>
+                          <div class="text-[10px] font-black uppercase tracking-wider text-white/85">${r.category}</div>
+                          <h3 class="font-black text-white text-sm sm:text-base leading-tight">${r.name}</h3>
+                        </div>
+                      </div>
+                      ${r.featured ? '<span class="px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[10px] font-black">🔥 TOP</span>' : ''}
+                    </div>
+                    <div class="p-4 space-y-3.5 flex-1 flex flex-col justify-between">
+                      <div class="space-y-1.5">
+                        <div class="flex justify-between text-xs font-bold">
+                          <span class="text-emerald-300">👥 ${r.currentPlayers} / ${r.maxPlayers} jogadores</span>
+                          <span class="text-purple-300">❓ ${r.qCount} perg. • ${r.timePerQ}s</span>
+                        </div>
+                        <div class="w-full h-2 bg-purple-950 rounded-full overflow-hidden border border-purple-500/20">
+                          <div class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all" style="width:${Math.max(4, pct)}%"></div>
+                        </div>
+                      </div>
+
+                      <div class="grid grid-cols-2 gap-2 bg-[#0A051A] p-3 rounded-2xl border border-purple-500/20 text-xs">
+                        <div><span class="text-[10px] text-purple-300 block font-bold">ENTRADA</span><strong class="text-amber-300 text-sm">${r.entryPC===0 ? 'GRÁTIS' : r.entryPC + ' PC'}</strong></div>
+                        <div class="text-right"><span class="text-[10px] text-purple-300 block font-bold">PRÊMIO TOTAL</span><strong class="text-emerald-400 text-sm">🏆 ${r.economy.netPrizePC} PC</strong></div>
+                      </div>
+
+                      <button data-j="${r.id}" class="jbtn w-full py-3 rounded-2xl neon-btn text-slate-950 font-black text-sm active:scale-95 transition-transform">
+                        ENTRAR NA SALA (${r.currentPlayers}/${r.maxPlayers})
+                      </button>
+                    </div>
+                  </article>`;
+              }).join('')}
+            </div>
+          </div>`;
         document.querySelectorAll('.cbtn').forEach(b => b.onclick = () => { S.cat = b.dataset.c; render(); });
         document.querySelectorAll('.jbtn').forEach(b => b.onclick = () => socket.emit('room:join', { roomId: b.dataset.j }, r => { if (r && !r.ok) toast(r.error, 'warning'); }));
+      } else if (S.view === 'create') {
+        el.innerHTML = `
+          <div class="max-w-lg mx-auto glass rounded-3xl p-6 space-y-4 border border-cyan-400/40 shadow-2xl">
+            <h2 class="text-xl font-black text-white">➕ Criar Sala Pública Aberta</h2>
+            <p class="text-xs text-purple-200/80">Qualquer jogador online pode ver e entrar na sua sala! Escolha de 5 a 100 jogadores e 10 a 15 perguntas.</p>
+            <form id="crf" class="space-y-3 text-xs">
+              <div><label class="font-bold text-purple-200 block mb-1">Nome da Sala</label>
+                <input id="crn" required value="Arena dos Campeões" maxlength="32" class="w-full px-3.5 py-3 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white font-semibold" /></div>
+              <div><label class="font-bold text-purple-200 block mb-1">Tema das Perguntas</label>
+                <select id="crc" class="w-full px-3.5 py-3 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white font-semibold">${S.categories.map(c=>`<option>${c}</option>`).join('')}</select></div>
+              <div class="grid grid-cols-3 gap-2">
+                <div><label class="font-bold text-purple-200 block mb-1">Jogadores</label>
+                  <select id="crm" class="w-full px-2.5 py-3 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white font-bold">
+                    <option value="5">5 jog.</option><option value="10" selected>10 jog.</option><option value="15">15 jog.</option><option value="20">20 jog.</option><option value="30">30 jog.</option><option value="50">50 jog.</option><option value="100">100 jog. 🔥</option>
+                  </select></div>
+                <div><label class="font-bold text-purple-200 block mb-1">Perguntas</label>
+                  <select id="crq" class="w-full px-2.5 py-3 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white font-bold">
+                    <option value="10" selected>10 perg.</option><option value="12">12 perg.</option><option value="15">15 perg.</option>
+                  </select></div>
+                <div><label class="font-bold text-purple-200 block mb-1">Entrada</label>
+                  <select id="cre" class="w-full px-2.5 py-3 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white font-bold">
+                    <option value="0">Grátis (5 PC)</option><option value="10" selected>10 PC</option><option value="20">20 PC</option><option value="50">50 PC</option><option value="100">100 PC</option>
+                  </select></div>
+              </div>
+              <button class="w-full py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm mt-2">🚀 CRIAR E ENTRAR NA SALA</button>
+            </form>
+          </div>`;
+        document.getElementById('crf').onsubmit = e => {
+          e.preventDefault();
+          socket.emit('room:create', { name: crn.value, category: crc.value, maxPlayers: +crm.value, qCount: +crq.value, entryPC: +cre.value }, res => {
+            if (res.ok) socket.emit('room:join', { roomId: res.roomId }); else toast(res.error, 'danger');
+          });
+        };
       } else if (S.view === 'waiting') {
         const r = S.room;
-        el.innerHTML = `<div class="max-w-xl mx-auto py-8"><div class="glass rounded-2xl p-6 text-center space-y-4 border border-emerald-500/40">
-          <div class="text-xs font-bold uppercase text-emerald-400">Aguardando Fechar a Sala</div>
-          <h2 class="text-2xl font-extrabold">${r.name}</h2>
-          <div class="text-3xl font-black text-amber-300">${r.players.length} / ${r.maxPlayers} <span class="text-sm text-slate-400 font-semibold">jogadores</span></div>
-          <p class="text-xs text-slate-400">Mande este link no WhatsApp dos amigos! Assim que bater ${r.maxPlayers}/${r.maxPlayers}, o jogo inicia sozinho.</p>
-          <div class="grid grid-cols-2 gap-2 text-left">${r.players.map(p=>`<div class="p-2.5 rounded-xl bg-slate-900 border border-emerald-500/30 text-xs font-bold text-emerald-300">● ${p.username}</div>`).join('')}</div>
-          <div class="flex flex-wrap justify-center gap-2 pt-2">
-            <button id="blv" class="px-4 py-2 rounded-xl bg-slate-800 text-xs font-bold">Sair e Estornar</button>
-            <button id="bfb" class="px-4 py-2 rounded-xl bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-xs font-bold">Completar com Bots (Teste Solo)</button>
-          </div>
-        </div></div>`;
+        el.innerHTML = `
+          <div class="max-w-xl mx-auto py-4"><div class="glass rounded-3xl p-6 text-center space-y-4 border border-emerald-400/45 shadow-2xl">
+            <div class="text-xs font-black uppercase text-emerald-400 tracking-wider">⚡ Aguardando Fechar a Sala</div>
+            <h2 class="text-2xl font-black text-white">${r.name}</h2>
+            <div class="text-4xl font-black text-amber-300">${r.totalJoined || r.players.length} / ${r.maxPlayers}</div>
+            <p class="text-xs text-purple-200/80">${r.qCount} perguntas • Prêmio total: <strong class="text-emerald-400">${r.economy.netPrizePC} PC</strong>. Inicia automaticamente ao lotar!</p>
+            <div class="grid grid-cols-2 gap-2 text-left max-h-48 overflow-y-auto">${r.players.map(p=>`<div class="p-2.5 rounded-xl bg-purple-950/70 border border-emerald-400/30 text-xs font-bold text-emerald-300">● ${p.username}</div>`).join('')}</div>
+            <div class="flex flex-wrap justify-center gap-2 pt-2">
+              <button id="blv" class="px-4 py-2.5 rounded-2xl bg-purple-950 border border-purple-500/40 text-xs font-bold text-purple-200">Sair e Estornar</button>
+              <button id="bfb" class="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-xs font-black text-white shadow-lg">🤖 Completar com Bots (Testar Agora)</button>
+            </div>
+          </div></div>`;
         document.getElementById('blv').onclick = () => { socket.emit('room:leave', { roomId: r.roomId }); S.room = null; S.view = 'lobby'; render(); };
         document.getElementById('bfb').onclick = () => socket.emit('room:fill_bots', { roomId: r.roomId });
       } else if (S.view === 'arena') {
         const q = S.q, rev = S.rev, L = ['A','B','C','D'];
-        el.innerHTML = `<div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div class="lg:col-span-8 space-y-3">
-            <div class="glass rounded-2xl p-3.5 flex justify-between items-center text-xs font-bold"><span class="text-indigo-300">Pergunta ${q.index+1}/${q.total} • ${q.category}</span><span id="ttxt" class="font-mono text-emerald-400">${(S.ms/1000).toFixed(1)}s</span></div>
-            <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden"><div id="tbar" class="h-full bg-emerald-500" style="width:100%"></div></div>
-            <div class="glass rounded-2xl p-6 noselect border border-slate-700">
-              <h2 class="text-lg sm:text-2xl font-bold mb-5">${q.prompt}</h2>
-              <div class="grid gap-2.5">${q.options.map((o,i) => {
-                let c = 'bg-slate-900 hover:bg-slate-800 border-slate-700';
-                if (rev) c = i===rev.correctIndex ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200' : S.ans===i ? 'bg-rose-500/20 border-rose-500 text-rose-200' : 'bg-slate-900/40 border-slate-800 text-slate-500';
-                else if (S.ans===i) c = 'bg-indigo-500/25 border-indigo-400';
-                return `<button data-o="${i}" ${S.ans!==null||rev?'disabled':''} class="obtn w-full text-left p-4 rounded-xl border font-semibold flex items-center gap-3 ${c}"><span class="w-7 h-7 rounded-lg bg-slate-800 text-xs font-extrabold flex items-center justify-center shrink-0">${L[i]}</span><span>${o}</span></button>`;
-              }).join('')}</div>
-              ${rev ? `<div class="mt-4 p-3 rounded-xl bg-slate-950 border border-emerald-500/30 text-xs text-slate-300"><strong class="text-emerald-400">Explicação:</strong> ${rev.explanation}</div>` : ''}
+        el.innerHTML = `
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div class="lg:col-span-8 space-y-3">
+              <div class="glass rounded-2xl p-3.5 flex justify-between items-center text-xs font-black">
+                <span class="text-cyan-300">❓ ${q.index+1}/${q.total} • ${q.category}</span>
+                <div class="flex items-center gap-2">
+                  ${S.streak >= 2 ? `<span class="px-2 py-0.5 rounded-full bg-orange-500 text-white">🔥 ${S.streak}x COMBO</span>` : ''}
+                  <span id="ttxt" class="font-mono text-sm text-emerald-400">${(S.ms/1000).toFixed(1)}s</span>
+                </div>
+              </div>
+              <div class="w-full h-3 bg-purple-950 rounded-full overflow-hidden border border-purple-500/30"><div id="tbar" class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400" style="width:100%"></div></div>
+              <div class="glass rounded-3xl p-5 sm:p-6 noselect border border-purple-400/30">
+                <h2 class="text-lg sm:text-2xl font-extrabold mb-5 leading-snug">${q.prompt}</h2>
+                <div class="grid gap-2.5">${q.options.map((o,i) => {
+                  let c = 'bg-[#13092D] hover:bg-purple-900/80 border-purple-500/35 text-white';
+                  if (rev) c = i===rev.correctIndex ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200' : S.ans===i ? 'bg-rose-500/25 border-rose-500 text-rose-200' : 'bg-purple-950/30 border-purple-900/40 text-slate-500';
+                  else if (S.ans===i) c = 'bg-cyan-500/25 border-cyan-400 text-cyan-100';
+                  return `<button data-o="${i}" ${S.ans!==null||rev?'disabled':''} class="obtn w-full text-left p-4 rounded-2xl border-2 font-bold flex items-center gap-3 active:scale-[0.98] transition-all ${c}"><span class="w-8 h-8 rounded-xl bg-black/40 text-xs font-black flex items-center justify-center shrink-0">${L[i]}</span><span>${o}</span></button>`;
+                }).join('')}</div>
+                ${rev ? `<div class="mt-4 p-3.5 rounded-2xl bg-[#090418] border border-emerald-400/40 text-xs text-purple-100"><strong class="text-emerald-400">💡 Explicação:</strong> ${rev.explanation}</div>` : ''}
+              </div>
             </div>
-          </div>
-          <div class="lg:col-span-4 glass rounded-2xl p-4 space-y-2"><h3 class="text-sm font-bold">Placar ao Vivo</h3><div id="board" class="space-y-2">${boardHtml(q.players)}</div></div>
-        </div>`;
+            <div class="lg:col-span-4 glass rounded-3xl p-4 space-y-2">
+              <div class="flex justify-between items-center"><h3 class="text-sm font-black">🏆 Top 10 ao Vivo</h3><span class="text-[11px] text-purple-300">${q.board?.totalPlayers || 0} jog.</span></div>
+              <div id="board" class="space-y-1.5 max-h-80 overflow-y-auto">${boardHtml(q.board)}</div>
+            </div>
+          </div>`;
         document.querySelectorAll('.obtn').forEach(b => b.onclick = () => { S.ans = +b.dataset.o; socket.emit('match:answer', { roomId: S.q.roomId, selectedIndex: S.ans }); render(); });
       } else if (S.view === 'podium') {
         const d = S.pod;
-        el.innerHTML = `<div class="max-w-3xl mx-auto glass rounded-2xl p-6 text-center space-y-5 border border-emerald-500/40">
-          <div class="text-xs font-bold uppercase text-emerald-400">Fim de Partida • ${d.roomName}</div>
-          <h2 class="text-2xl font-extrabold">${d.disqualified ? 'Prêmio Retido (Anti-Cola)' : d.wonPC > 0 ? `Você ficou em ${d.myPos}º e ganhou +${d.wonPC} PayCoins!` : `Você terminou em ${d.myPos}º`}</h2>
-          <div class="text-left space-y-1.5">${d.ranking.map(r=>`<div class="flex justify-between p-2.5 rounded-xl bg-slate-900 text-sm"><span><strong class="text-amber-400 mr-2">#${r.pos}</strong>${r.username}</span><span><strong>${r.score} pts</strong> <span class="text-emerald-400 font-bold ml-2">${r.wonPC>0?'+'+r.wonPC+' PC':''}</span></span></div>`).join('')}</div>
-          <div class="text-left space-y-2 max-h-52 overflow-y-auto"><div class="text-xs font-bold text-emerald-400">Caderno de Revisão</div>${(d.reviewLog||[]).map((x,i)=>`<div class="p-2.5 rounded-xl bg-slate-950 text-xs"><div class="font-bold">${i+1}. ${x.prompt}</div><div class="text-emerald-400">Certa: ${x.correctText}</div><div class="text-slate-400">${x.explanation}</div></div>`).join('')}</div>
-          <button id="bbl" class="px-6 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm">Voltar às Salas</button>
-        </div>`;
+        el.innerHTML = `
+          <div class="max-w-3xl mx-auto glass rounded-3xl p-6 text-center space-y-5 border border-amber-400/50 gold-glow">
+            <div class="text-xs font-black uppercase text-emerald-400">Fim da Arena • ${d.roomName} (${d.totalPlayers} jog.)</div>
+            <h2 class="text-2xl sm:text-3xl font-black">${d.disqualified ? 'Prêmio Retido (Anti-Cola)' : d.wonPC > 0 ? `🎉 ${d.myPos}º Lugar! +${d.wonPC} PayCoins!` : `Você terminou em ${d.myPos}º Lugar`}</h2>
+            <div class="text-left space-y-1.5 max-h-60 overflow-y-auto">${d.ranking.map(r=>`<div class="flex justify-between p-2.5 rounded-xl bg-purple-950/70 text-xs sm:text-sm"><span><strong class="text-amber-300 mr-2">#${r.pos}</strong>${r.username}</span><span><strong>${r.score} pts</strong> <span class="text-emerald-400 font-black ml-2">${r.wonPC>0?'+'+r.wonPC+' PC':''}</span></span></div>`).join('')}</div>
+            <div class="text-left space-y-2 max-h-48 overflow-y-auto"><div class="text-xs font-black text-emerald-400">📚 Caderno de Revisão</div>${(d.reviewLog||[]).map((x,i)=>`<div class="p-2.5 rounded-xl bg-[#0A051A] text-xs"><div class="font-bold">${i+1}. ${x.prompt}</div><div class="text-emerald-400">Certa: ${x.correctText}</div><div class="text-purple-300/80">${x.explanation}</div></div>`).join('')}</div>
+            <button id="bbl" class="w-full sm:w-auto px-8 py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm">⚔️ JOGAR OUTRA SALA</button>
+          </div>`;
         document.getElementById('bbl').onclick = () => { S.view = 'lobby'; render(); };
       } else if (S.view === 'wallet') {
-        el.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div class="glass rounded-2xl p-5 space-y-3 border border-amber-500/30">
-            <div class="text-xs font-bold text-amber-400 uppercase">PayCoins Totais</div>
-            <div class="text-3xl font-extrabold">${S.user.coins_total} PC</div>
-            <div class="grid grid-cols-3 gap-2">${[[5,50],[10,105],[20,220]].map(([b,p])=>`<button data-p="${p}" class="bpix p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold"><div class="text-amber-300">${p} PC</div><div class="text-slate-400">R$ ${b},00</div></button>`).join('')}</div>
-          </div>
-          <div class="glass rounded-2xl p-5 space-y-3 border border-emerald-500/30">
-            <div class="text-xs font-bold text-emerald-400 uppercase">Resgatar PayCoins Ganhos via Pix</div>
-            <div class="text-2xl font-extrabold text-emerald-400">${S.user.coins_redeemable} PC (R$ ${(S.user.coins_redeemable/10).toFixed(2)})</div>
-            <form id="wf" class="space-y-2 text-xs">
-              <input id="wcpf" required placeholder="CPF titular (11 números)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white" />
-              <input id="wkey" required placeholder="Chave Pix" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white" />
-              <div class="flex gap-2"><input id="wpc" type="number" min="100" value="${Math.max(100,S.user.coins_redeemable)}" required class="w-24 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white" /><button class="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-extrabold">Resgatar Pix</button></div>
-            </form>
-          </div>
-        </div>`;
+        el.innerHTML = `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="glass rounded-3xl p-5 space-y-3 border border-amber-400/40">
+              <div class="text-xs font-black text-amber-300 uppercase">💰 PayCoins Totais</div>
+              <div class="text-4xl font-black text-white">${S.user.coins_total} PC</div>
+              <div class="text-xs text-purple-200">Nível <strong>${S.user.level || 1}</strong> • ${S.user.xp || 0} XP</div>
+              <div class="grid grid-cols-3 gap-2 pt-2">${[[5,50],[10,105],[20,220]].map(([b,p])=>`<button data-p="${p}" class="bpix p-3 rounded-2xl bg-purple-950/80 border border-amber-400/35 text-xs font-black active:scale-95"><div class="text-amber-300 text-sm">${p} PC</div><div class="text-purple-200">R$ ${b},00</div></button>`).join('')}</div>
+            </div>
+            <div class="glass rounded-3xl p-5 space-y-3 border border-emerald-400/40">
+              <div class="text-xs font-black text-emerald-400 uppercase">💸 Resgatar PayCoins Ganhos via Pix</div>
+              <div class="text-3xl font-black text-emerald-400">${S.user.coins_redeemable} PC <span class="text-sm text-purple-200">(R$ ${(S.user.coins_redeemable/10).toFixed(2)})</span></div>
+              <form id="wf" class="space-y-2 text-xs">
+                <input id="wcpf" required placeholder="CPF titular (11 números)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white" />
+                <input id="wkey" required placeholder="Chave Pix" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white" />
+                <div class="flex gap-2"><input id="wpc" type="number" min="100" value="${Math.max(100,S.user.coins_redeemable)}" required class="w-24 px-3 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white font-bold" /><button class="flex-1 py-2.5 rounded-2xl neon-btn text-slate-950 font-black">RESGATAR PIX</button></div>
+              </form>
+            </div>
+          </div>`;
         document.querySelectorAll('.bpix').forEach(b => b.onclick = async () => {
           const r = await fetch('/api/pix/deposit', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id, coinsAmount: +b.dataset.p }) });
-          const d = await r.json(); if (d.user) { S.user = d.user; toast('+' + b.dataset.p + ' PC creditados (Pix Teste)!', 'success'); render(); }
+          const d = await r.json(); if (d.user) { S.user = d.user; SFX.ok(); toast('+' + b.dataset.p + ' PC creditados!', 'success'); render(); }
         });
         document.getElementById('wf').onsubmit = async e => {
           e.preventDefault();
           const r = await fetch('/api/pix/withdraw', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id, cpf: wcpf.value, pixKey: wkey.value, amountPC: +wpc.value }) });
           const d = await r.json(); if (!r.ok) return toast(d.error, 'danger');
-          S.user = d.user; toast('Resgate Pix enviado!', 'success'); render();
+          S.user = d.user; SFX.win(); toast('Resgate Pix enviado!', 'success'); render();
         };
       } else if (S.view === 'ranking') {
-        el.innerHTML = `<div class="glass rounded-2xl p-6 space-y-3"><h2 class="text-xl font-extrabold">Ranking ao Vivo</h2>${S.lb.map((u,i)=>`<div class="flex justify-between p-3 rounded-xl bg-slate-900 text-sm"><span><strong class="text-amber-400 mr-2">#${i+1}</strong>${u.username}</span><span class="text-emerald-400 font-bold">${u.wins} vitórias • ${u.coins_redeemable} PC</span></div>`).join('') || '<p class="text-xs text-slate-400">Jogue a primeira partida para aparecer aqui!</p>'}</div>`;
+        el.innerHTML = `<div class="glass rounded-3xl p-5 space-y-3"><h2 class="text-xl font-black">🏆 Ranking Global ao Vivo</h2>${S.lb.map((u,i)=>`<div class="flex justify-between items-center p-3 rounded-2xl bg-purple-950/70 border border-purple-500/20 text-sm"><span><strong class="text-amber-300 mr-2">#${i+1}</strong>${u.username} <span class="text-[10px] text-cyan-300 ml-1">Nv.${u.level||1}</span></span><span class="text-emerald-400 font-black">${u.wins} vitórias</span></div>`).join('') || '<p class="text-xs text-purple-300">Jogue uma partida para aparecer no ranking!</p>'}</div>`;
       }
     }
 
-    document.querySelectorAll('.tab-btn').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.btab').forEach(b => b.onclick = () => {
       S.view = b.dataset.tab;
       if (S.view === 'wallet') loadWallet(); else if (S.view === 'ranking') loadLb(); else render();
     });
     document.getElementById('nav-home').onclick = () => { if (S.user) { S.view = 'lobby'; render(); } };
+    document.getElementById('btn-daily').onclick = async () => {
+      if (!S.user) return;
+      const r = await fetch('/api/daily-bonus', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id }) });
+      const d = await r.json();
+      if (!r.ok) return toast(d.error, 'warning');
+      S.user = d.user; SFX.win(); toast('🎁 +10 PayCoins de Bônus Diário creditados!', 'success'); updHdr();
+    };
+
     try { render(); } catch (err) {
       const bm = document.getElementById('boot-msg');
-      if (bm) { bm.textContent = 'Erro ao iniciar: ' + err.message; bm.className = 'text-xs text-rose-400 font-bold'; }
+      if (bm) bm.textContent = 'Erro: ' + err.message;
     }
   </script>
 </body>
