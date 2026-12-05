@@ -302,11 +302,28 @@
               </div>
 
               ${!isReg ? `
-                <form id="lf-login" class="space-y-3 text-xs">
-                  <input id="l-email" type="email" required placeholder="Seu e-mail cadastrado" class="w-full px-4 py-3 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold focus:outline-none focus:border-emerald-400" />
-                  <input id="l-pass" type="password" required minlength="6" placeholder="Sua senha" class="w-full px-4 py-3 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold focus:outline-none focus:border-emerald-400" />
-                  <button class="w-full py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm active:scale-95">🚀 ENTRAR NA ARENA</button>
-                </form>
+                ${S.authTab === 'reset' ? `
+                  <form id="lf-reset" class="space-y-2.5 text-xs">
+                    <div class="text-center text-amber-300 font-bold mb-1">🔑 Recuperar Senha (Verificação por CPF)</div>
+                    <input id="rs-email" type="email" required placeholder="E-mail da sua conta" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                    <input id="rs-cpf" required maxlength="14" placeholder="CPF cadastrado (11 números)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                    <input id="rs-pass" type="text" required minlength="6" placeholder="Nova senha (mín. 6 dígitos)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                    <button class="w-full py-3 rounded-2xl neon-btn text-slate-950 font-black text-sm">SALVAR NOVA SENHA</button>
+                    <button type="button" id="back-to-login" class="w-full py-2 text-purple-300 underline font-bold">Voltar para Entrar</button>
+                  </form>
+                ` : `
+                  <form id="lf-login" class="space-y-3 text-xs">
+                    <input id="l-email" type="email" required placeholder="Seu e-mail cadastrado" class="w-full px-4 py-3 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold focus:outline-none focus:border-emerald-400" />
+                    <div class="relative">
+                      <input id="l-pass" type="password" required minlength="6" placeholder="Sua senha" class="w-full px-4 py-3 pr-11 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold focus:outline-none focus:border-emerald-400" />
+                      <button type="button" id="toggle-lpass" class="absolute right-3 top-3 text-base text-purple-300">👁️</button>
+                    </div>
+                    <button class="w-full py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm active:scale-95">🚀 ENTRAR NA ARENA</button>
+                    <div class="text-center pt-1">
+                      <button type="button" id="forgot-btn" class="text-[11px] text-amber-300 underline font-bold">Esqueci minha senha</button>
+                    </div>
+                  </form>
+                `}
               ` : `
                 <form id="lf-reg" class="space-y-2.5 text-xs">
                   <input id="r-user" required maxlength="24" placeholder="Apelido no jogo (ex: Joao_CE)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
@@ -316,7 +333,7 @@
                     <input id="r-cpf" required maxlength="14" placeholder="CPF (11 números)" class="px-3 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
                     <input id="r-birth" type="date" required title="Data de Nascimento (+18)" class="px-3 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
                   </div>
-                  <input id="r-pass" type="password" required minlength="6" placeholder="Crie uma senha (mín. 6 dígitos)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" />
+                  <div class="relative"><input id="r-pass" type="password" required minlength="6" placeholder="Crie uma senha (mín. 6 dígitos)" class="w-full px-3.5 py-2.5 pr-11 rounded-2xl bg-[#0D0622] border border-purple-400/40 text-white font-semibold" /><button type="button" id="toggle-rpass" class="absolute right-3 top-2.5 text-base text-purple-300">👁️</button></div>
                   <label class="flex items-start gap-2 p-2.5 rounded-xl bg-purple-950/60 border border-purple-500/30 text-[11px] text-purple-200 cursor-pointer">
                     <input id="r-terms" type="checkbox" required class="mt-0.5 accent-emerald-500" />
                     <span>Declaro ter <strong>18 anos ou mais</strong> e aceito os <button type="button" id="open-terms-btn" class="underline text-emerald-300 font-bold">Termos de Uso, Regulamento e Privacidade (LGPD)</button>.</span>
@@ -330,6 +347,22 @@
         document.getElementById('atab-login').onclick = () => { S.authTab = 'login'; render(); };
         document.getElementById('atab-reg').onclick = () => { S.authTab = 'register'; render(); };
 
+        const tlp = document.getElementById('toggle-lpass');
+        if (tlp) tlp.onclick = () => { const i = document.getElementById('l-pass'); i.type = i.type === 'password' ? 'text' : 'password'; };
+        const trp = document.getElementById('toggle-rpass');
+        if (trp) trp.onclick = () => { const i = document.getElementById('r-pass'); i.type = i.type === 'password' ? 'text' : 'password'; };
+        const fgb = document.getElementById('forgot-btn');
+        if (fgb) fgb.onclick = () => { S.authTab = 'reset'; render(); };
+        const btl = document.getElementById('back-to-login');
+        if (btl) btl.onclick = () => { S.authTab = 'login'; render(); };
+        const lfReset = document.getElementById('lf-reset');
+        if (lfReset) lfReset.onsubmit = async e => {
+          e.preventDefault();
+          const r = await fetch('/api/reset-password', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ email: document.getElementById('rs-email').value, cpf: document.getElementById('rs-cpf').value, newPassword: document.getElementById('rs-pass').value }) });
+          const d = await r.json();
+          if (!r.ok) return toast(d.error, 'danger');
+          toast(d.message, 'success'); S.authTab = 'login'; render();
+        };
         const lfLogin = document.getElementById('lf-login');
         if (lfLogin) lfLogin.onsubmit = async e => {
           e.preventDefault();
