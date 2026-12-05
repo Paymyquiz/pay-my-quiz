@@ -1,209 +1,260 @@
 <!DOCTYPE html>
 <html lang="pt-BR" class="dark">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Pay My Quiz — Multiplayer Online ao Vivo</title>
-<script src="https://cdn.tailwindcss.com/3.4.17"></script>
-<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
-<script src="/socket.io/socket.io.js"></script>
-<style>
-body { font-family: Inter, system-ui, sans-serif; background: #070B14; color: #F8FAFC; }
-.glass { background: rgba(15,23,42,.85); backdrop-filter: blur(12px); border: 1px solid rgba(148,163,184,.16); }
-.noselect { user-select: none; -webkit-user-select: none; }
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pay My Quiz — Multiplayer Online ao Vivo</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body { font-family: Inter, system-ui, sans-serif; background: #070B14; color: #F8FAFC; }
+    .glass { background: rgba(15,23,42,.85); backdrop-filter: blur(12px); border: 1px solid rgba(148,163,184,.16); }
+    .noselect { user-select: none; -webkit-user-select: none; }
+  </style>
 </head>
 <body class="min-h-screen flex flex-col bg-[#070B14] text-slate-100">
-<div id="toasts" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4"></div>
-<header class="sticky top-0 z-40 border-b border-slate-800 bg-[#070B14]/90 backdrop-blur-md">
-<div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
-<button id="nav-home" class="flex items-center gap-2 font-extrabold text-base text-white">
-<span class="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-indigo-600 flex items-center justify-center text-slate-950">⚡</span>
-<span>Pay My <span class="text-emerald-400">Quiz</span></span>
-</button>
-<nav id="main-nav" class="hidden items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
-<button data-tab="lobby" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-emerald-300 bg-emerald-500/15">Salas</button>
-<button data-tab="wallet" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white">Carteira</button>
-<button data-tab="ranking" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white">Ranking</button>
-</nav>
-<div id="wallet-pill" class="hidden items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold">
-<span class="text-amber-300" id="hdr-pc">0 PC</span>
-<span class="text-slate-600">|</span>
-<span class="text-emerald-400" id="hdr-red">Resg.: 0 PC</span>
-</div>
-</div>
-</header>
-<main id="app" class="flex-1 max-w-6xl w-full mx-auto px-4 py-6"></main>
-<div id="modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 p-4"></div>
-​<script>
-const socket = io();
-const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0 };
-​function toast(msg, type='info') {
-const box = document.getElementById('toasts');
-const cls = { info:'bg-slate-900 border-slate-700', success:'bg-emerald-950 border-emerald-500', warning:'bg-amber-950 border-amber-500', danger:'bg-rose-950 border-rose-500' }[type] || 'bg-slate-900 border-slate-700';
-const el = document.createElement('div');
-el.className = pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-sm font-semibold text-white ${cls};
-el.textContent = msg; box.appendChild(el); setTimeout(() => el.remove(), 3600);
-}
-​function updHdr() {
-const nav = document.getElementById('main-nav'), pill = document.getElementById('wallet-pill');
-if (!S.user) { nav.classList.add('hidden'); pill.classList.add('hidden'); return; }
-nav.classList.remove('hidden'); nav.classList.add('flex');
-pill.classList.remove('hidden'); pill.classList.add('flex');
-document.getElementById('hdr-pc').textContent = S.user.coins_total + ' PC';
-document.getElementById('hdr-red').textContent = 'Resg.: ' + S.user.coins_redeemable + ' PC';
-}
-​function sendBlur() { if (S.view === 'arena' && S.room) socket.emit('match:anticheat', { roomId: S.room.roomId, eventType: 'TAB_BLUR' }); }
-document.addEventListener('visibilitychange', () => { if (document.hidden) sendBlur(); });
-window.addEventListener('blur', sendBlur);
-​socket.on('lobby:update', r => { S.rooms = r; if (S.view === 'lobby') render(); });
-socket.on('wallet:update', u => { if (u) { S.user = u; updHdr(); } });
-socket.on('room:state', rs => { S.room = rs; if (rs.status === 'WAITING') { S.view = 'waiting'; render(); } });
-socket.on('match:countdown', d => toast(d.message, 'success'));
-socket.on('match:anticheat_alert', d => toast(d.message, d.severity));
-socket.on('match:board_update', p => { if (S.q) { S.q.players = p; const b = document.getElementById('board'); if (b) b.innerHTML = boardHtml(p); } });
-​socket.on('match:question', q => {
-if (S.tInt) clearInterval(S.tInt);
-S.view = 'arena'; S.q = q; S.ans = null; S.rev = null; S.ms = q.timePerQ * 1000;
-const t0 = Date.now(); render();
-S.tInt = setInterval(() => {
-S.ms = Math.max(0, q.timePerQ * 1000 - (Date.now() - t0));
-const bar = document.getElementById('tbar'), txt = document.getElementById('ttxt');
-if (bar && txt) { bar.style.width = (S.ms / (q.timePerQ * 1000)) * 100 + '%'; txt.textContent = (S.ms / 1000).toFixed(1) + 's'; }
-if (S.ms <= 0) clearInterval(S.tInt);
-}, 60);
-});
-​socket.on('match:reveal', d => { if (S.tInt) clearInterval(S.tInt); S.rev = d; if (S.q) S.q.players = d.players; render(); });
-socket.on('match:finished', d => {
-if (S.tInt) clearInterval(S.tInt);
-S.pod = d; S.room = null; S.view = 'podium'; render();
-if (d.wonPC > 0 && !d.disqualified && window.confetti) confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
-});
-​function boardHtml(pl = []) {
-return pl.map((p, i) => &lt;div class=&quot;flex justify-between items-center p-2.5 rounded-xl border ${p.userId === S.user?.id ? &#39;bg-emerald-500/10 border-emerald-500/40&#39; : &#39;bg-slate-900 border-slate-800&#39;}&quot;&gt; &lt;div class=&quot;truncate&quot;&gt;&lt;span class=&quot;text-xs font-extrabold text-amber-400 mr-2&quot;&gt;#${i+1}&lt;/span&gt;&lt;span class=&quot;text-xs font-bold text-white&quot;&gt;${p.username}&lt;/span&gt;&lt;div class=&quot;text-[10px] ${p.answeredCurrent ? &#39;text-emerald-400&#39; : &#39;text-slate-500&#39;}&quot;&gt;${p.answeredCurrent ? &#39;● Respondeu&#39; : &#39;○ Pensando...&#39;}&lt;/div&gt;&lt;/div&gt; &lt;div class=&quot;text-right&quot;&gt;&lt;div class=&quot;text-xs font-extrabold&quot;&gt;${p.score}&lt;/div&gt;${p.lastDelta ?<div class="text-[10px] font-bold {p.lastDelta&gt;0?&#39;text-emerald-400&#39;:&#39;text-rose-400&#39;}&quot;&gt;{p.lastDelta>0?'+':''}${p.lastDelta}</div> : &#39;&#39;}&lt;/div&gt; &lt;/div&gt;).join('');
-}
-​async function loadWallet() {
-const r = await fetch('/api/wallet/' + S.user.id), d = await r.json();
-if (d.user) { S.user = d.user; S.ledger = d.ledger || []; updHdr(); render(); }
-}
-async function loadLb() { const r = await fetch('/api/leaderboard'); S.lb = await r.json(); render(); }
-​function openCreateModal() {
-const m = document.getElementById('modal');
-m.innerHTML = &lt;div class=&quot;glass rounded-2xl max-w-md w-full p-6 space-y-3 border border-indigo-500/40&quot;&gt; &lt;h3 class=&quot;text-lg font-bold&quot;&gt;Criar Sala com Amigos&lt;/h3&gt; &lt;form id=&quot;crf&quot; class=&quot;space-y-2.5 text-xs&quot;&gt; &lt;input id=&quot;crn&quot; required value=&quot;Sala dos Amigos&quot; class=&quot;w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white&quot; /&gt; &lt;select id=&quot;crc&quot; class=&quot;w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white&quot;&gt;${S.categories.map(c=&gt;<option>${c}</option>).join(&#39;&#39;)}&lt;/select&gt; &lt;div class=&quot;grid grid-cols-2 gap-2&quot;&gt; &lt;select id=&quot;crm&quot; class=&quot;px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white&quot;&gt;&lt;option value=&quot;2&quot;&gt;2 jogadores&lt;/option&gt;&lt;option value=&quot;4&quot; selected&gt;4 jogadores&lt;/option&gt;&lt;option value=&quot;6&quot;&gt;6 jogadores&lt;/option&gt;&lt;option value=&quot;8&quot;&gt;8 jogadores&lt;/option&gt;&lt;option value=&quot;10&quot;&gt;10 jogadores&lt;/option&gt;&lt;/select&gt; &lt;select id=&quot;cre&quot; class=&quot;px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white&quot;&gt;&lt;option value=&quot;0&quot;&gt;Grátis&lt;/option&gt;&lt;option value=&quot;10&quot; selected&gt;10 PC&lt;/option&gt;&lt;option value=&quot;20&quot;&gt;20 PC&lt;/option&gt;&lt;option value=&quot;50&quot;&gt;50 PC&lt;/option&gt;&lt;/select&gt; &lt;/div&gt; &lt;div class=&quot;flex gap-2 pt-1&quot;&gt;&lt;button type=&quot;button&quot; id=&quot;crcan&quot; class=&quot;flex-1 py-2.5 rounded-xl bg-slate-800 font-bold&quot;&gt;Cancelar&lt;/button&gt;&lt;button type=&quot;submit&quot; class=&quot;flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold&quot;&gt;Criar e Entrar&lt;/button&gt;&lt;/div&gt; &lt;/form&gt;&lt;/div&gt;;
-m.classList.remove('hidden'); m.classList.add('flex');
-document.getElementById('crcan').onclick = () => { m.classList.add('hidden'); m.classList.remove('flex'); };
-document.getElementById('crf').onsubmit = e => {
-e.preventDefault();
-socket.emit('room:create', { name: crn.value, category: crc.value, maxPlayers: +crm.value, entryPC: +cre.value }, res => {
-m.classList.add('hidden'); m.classList.remove('flex');
-if (res.ok) socket.emit('room:join', { roomId: res.roomId }); else toast(res.error, 'danger');
-});
-};
-}
-​function render() {
-updHdr();
-const el = document.getElementById('app');
-if (S.view === 'login') {
-el.innerHTML = &lt;div class=&quot;max-w-md mx-auto py-12&quot;&gt;&lt;div class=&quot;glass rounded-2xl p-6 sm:p-8 space-y-4 border border-emerald-500/30&quot;&gt; &lt;h1 class=&quot;text-2xl font-extrabold text-center&quot;&gt;Pay My Quiz Online&lt;/h1&gt; &lt;p class=&quot;text-xs text-slate-400 text-center&quot;&gt;Escolha seu apelido para jogar ao vivo com seus amigos (você começa com &lt;strong&gt;500 PayCoins&lt;/strong&gt; de teste).&lt;/p&gt; &lt;form id=&quot;lf&quot; class=&quot;space-y-3&quot;&gt;&lt;input id=&quot;lu&quot; required maxlength=&quot;24&quot; placeholder=&quot;Seu apelido (ex: Joao_CE)&quot; class=&quot;w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white&quot; /&gt; &lt;button class=&quot;w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm&quot;&gt;Entrar nas Salas ao Vivo&lt;/button&gt;&lt;/form&gt; &lt;/div&gt;&lt;/div&gt;;
-document.getElementById('lf').onsubmit = async e => {
-e.preventDefault();
-const r = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username: lu.value.trim() }) });
-const d = await r.json();
-if (!r.ok) return toast(d.error, 'danger');
-S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
-socket.emit('auth', { userId: d.user.id }); S.view = 'lobby'; render();
-};
-} else if (S.view === 'lobby') {
-const list = S.cat === 'Todas' ? S.rooms : S.rooms.filter(r => r.category === S.cat);
-el.innerHTML = &lt;div class=&quot;space-y-5&quot;&gt; &lt;div class=&quot;glass rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-emerald-500/30&quot;&gt; &lt;div&gt;&lt;h2 class=&quot;text-xl font-extrabold&quot;&gt;Salas Multiplayer ao Vivo (100% PayCoins)&lt;/h2&gt;&lt;p class=&quot;text-xs text-slate-300 mt-0.5&quot;&gt;A partida começa &lt;strong&gt;automaticamente&lt;/strong&gt; assim que a sala atingir a lotação máxima!&lt;/p&gt;&lt;/div&gt; &lt;button id=&quot;bcr&quot; class=&quot;px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 font-bold text-sm shrink-0&quot;&gt;+ Criar Sala com Amigos&lt;/button&gt; &lt;/div&gt; &lt;div class=&quot;flex gap-2 overflow-x-auto pb-1&quot;&gt;${[&#39;Todas&#39;,...S.categories].map(c=&gt;<button data-c="{c}&quot; class=&quot;cbtn shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border ${S.cat===c?&#39;bg-emerald-500 text-slate-950 border-emerald-400&#39;:&#39;bg-slate-900 text-slate-300 border-slate-800&#39;}&quot;&gt;${c}&lt;/button&gt;`).join(&#39;&#39;)}&lt;/div&gt;
-&lt;div class=&quot;grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4&quot;&gt;${list.map(r =&gt; {
-const busy = r.status !== &#39;WAITING&#39;, pct = Math.round((r.currentPlayers / r.maxPlayers) * 100);
-return `&lt;div class=&quot;glass rounded-2xl p-5 flex flex-col justify-between gap-3 border ${r.currentPlayers&gt;0&amp;&amp;!busy?&#39;border-emerald-500/50&#39;:&#39;border-slate-800&#39;}&quot;&gt;
-&lt;div&gt;&lt;div class=&quot;flex justify-between text-[11px] mb-2&quot;&gt;&lt;span class=&quot;px-2 py-0.5 rounded-full font-bold ${busy?&#39;bg-amber-500/20 text-amber-300&#39;:&#39;bg-emerald-500/15 text-emerald-300&#39;}&quot;&gt;${busy?&#39;Em andamento&#39;:`Na sala: ${r.currentPlayers} / ${r.maxPlayers}`}&lt;/span&gt;&lt;span class=&quot;text-slate-400&quot;&gt;${r.timePerQ}s&lt;/span&gt;&lt;/div&gt;
-&lt;h3 class=&quot;font-bold text-base&quot;&gt;{r.name}</h3><p class="text-xs text-slate-400">{r.category}&lt;/p&gt;
-&lt;div class=&quot;w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mt-2.5&quot;&gt;&lt;div class=&quot;h-full bg-emerald-500&quot; style=&quot;width:{pct}%"></div></div></div>
-<div class="grid grid-cols-2 bg-slate-950/70 p-2.5 rounded-xl text-xs"><div><span class="text-[10px] text-slate-400 block">ENTRADA</span><strong class="text-amber-300">{r.entryPC===0?&#39;GRÁTIS&#39;:r.entryPC+&#39; PC&#39;}&lt;/strong&gt;&lt;/div&gt;&lt;div class=&quot;text-right&quot;&gt;&lt;span class=&quot;text-[10px] text-slate-400 block&quot;&gt;PRÊMIO&lt;/span&gt;&lt;strong class=&quot;text-emerald-400&quot;&gt;{r.economy.netPrizePC} PC</strong></div></div>
-<button data-j="{r.id}&quot; ${busy?&#39;disabled&#39;:&#39;&#39;} class=&quot;jbtn w-full py-2.5 rounded-xl font-bold text-sm ${busy?&#39;bg-slate-800 text-slate-500&#39;:&#39;bg-emerald-500 hover:bg-emerald-400 text-slate-950&#39;}&quot;&gt;${busy?&#39;Jogando...&#39;:`Entrar (${r.currentPlayers}/${r.maxPlayers})`}&lt;/button&gt;
-&lt;/div&gt;`;
-}).join(&#39;&#39;)}&lt;/div&gt;&lt;/div&gt;`;
-document.getElementById(&#39;bcr&#39;).onclick = openCreateModal;
-document.querySelectorAll(&#39;.cbtn&#39;).forEach(b =&gt; b.onclick = () =&gt; { S.cat = b.dataset.c; render(); });
-document.querySelectorAll(&#39;.jbtn&#39;).forEach(b =&gt; b.onclick = () =&gt; socket.emit(&#39;room:join&#39;, { roomId: b.dataset.j }, r =&gt; { if (r &amp;&amp; !r.ok) toast(r.error, &#39;warning&#39;); }));
-} else if (S.view === &#39;waiting&#39;) {
-const r = S.room;
-el.innerHTML = `&lt;div class=&quot;max-w-xl mx-auto py-8&quot;&gt;&lt;div class=&quot;glass rounded-2xl p-6 text-center space-y-4 border border-emerald-500/40&quot;&gt;
-&lt;div class=&quot;text-xs font-bold uppercase text-emerald-400&quot;&gt;Aguardando Fechar a Sala&lt;/div&gt;
-&lt;h2 class=&quot;text-2xl font-extrabold&quot;&gt;${r.name}&lt;/h2&gt;
-&lt;div class=&quot;text-3xl font-black text-amber-300&quot;&gt;${r.players.length} / ${r.maxPlayers} &lt;span class=&quot;text-sm text-slate-400 font-semibold&quot;&gt;jogadores&lt;/span&gt;&lt;/div&gt;
-&lt;p class=&quot;text-xs text-slate-400&quot;&gt;Mande este link no WhatsApp dos amigos! Assim que bater ${r.maxPlayers}/${r.maxPlayers}, o jogo inicia sozinho.&lt;/p&gt;
-&lt;div class=&quot;grid grid-cols-2 gap-2 text-left&quot;&gt;${r.players.map(p=&gt;`&lt;div class=&quot;p-2.5 rounded-xl bg-slate-900 border border-emerald-500/30 text-xs font-bold text-emerald-300&quot;&gt;● ${p.username}&lt;/div&gt;`).join(&#39;&#39;)}&lt;/div&gt;
-&lt;div class=&quot;flex flex-wrap justify-center gap-2 pt-2&quot;&gt;
-&lt;button id=&quot;blv&quot; class=&quot;px-4 py-2 rounded-xl bg-slate-800 text-xs font-bold&quot;&gt;Sair e Estornar&lt;/button&gt;
-&lt;button id=&quot;bfb&quot; class=&quot;px-4 py-2 rounded-xl bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-xs font-bold&quot;&gt;Completar com Bots (Teste Solo)&lt;/button&gt;
-&lt;/div&gt;
-&lt;/div&gt;&lt;/div&gt;`;
-document.getElementById(&#39;blv&#39;).onclick = () =&gt; { socket.emit(&#39;room:leave&#39;, { roomId: r.roomId }); S.room = null; S.view = &#39;lobby&#39;; render(); };
-document.getElementById(&#39;bfb&#39;).onclick = () =&gt; socket.emit(&#39;room:fill_bots&#39;, { roomId: r.roomId });
-} else if (S.view === &#39;arena&#39;) {
-const q = S.q, rev = S.rev, L = [&#39;A&#39;,&#39;B&#39;,&#39;C&#39;,&#39;D&#39;];
-el.innerHTML = `&lt;div class=&quot;grid grid-cols-1 lg:grid-cols-12 gap-5&quot;&gt;
-&lt;div class=&quot;lg:col-span-8 space-y-3&quot;&gt;
-&lt;div class=&quot;glass rounded-2xl p-3.5 flex justify-between items-center text-xs font-bold&quot;&gt;&lt;span class=&quot;text-indigo-300&quot;&gt;Pergunta ${q.index+1}/${q.total} • ${q.category}&lt;/span&gt;&lt;span id=&quot;ttxt&quot; class=&quot;font-mono text-emerald-400&quot;&gt;${(S.ms/1000).toFixed(1)}s&lt;/span&gt;&lt;/div&gt;
-&lt;div class=&quot;w-full h-2.5 bg-slate-900 rounded-full overflow-hidden&quot;&gt;&lt;div id=&quot;tbar&quot; class=&quot;h-full bg-emerald-500&quot; style=&quot;width:100%&quot;&gt;&lt;/div&gt;&lt;/div&gt;
-&lt;div class=&quot;glass rounded-2xl p-6 noselect border border-slate-700&quot;&gt;
-&lt;h2 class=&quot;text-lg sm:text-2xl font-bold mb-5&quot;&gt;${q.prompt}&lt;/h2&gt;
-&lt;div class=&quot;grid gap-2.5&quot;&gt;${q.options.map((o,i) =&gt; {
-let c = &#39;bg-slate-900 hover:bg-slate-800 border-slate-700&#39;;
-if (rev) c = i===rev.correctIndex ? &#39;bg-emerald-500/20 border-emerald-400 text-emerald-200&#39; : S.ans===i ? &#39;bg-rose-500/20 border-rose-500 text-rose-200&#39; : &#39;bg-slate-900/40 border-slate-800 text-slate-500&#39;;
-else if (S.ans===i) c = &#39;bg-indigo-500/25 border-indigo-400&#39;;
-return `&lt;button data-o=&quot;${i}&quot; ${S.ans!==null||rev?&#39;disabled&#39;:&#39;&#39;} class=&quot;obtn w-full text-left p-4 rounded-xl border font-semibold flex items-center gap-3 ${c}&quot;&gt;&lt;span class=&quot;w-7 h-7 rounded-lg bg-slate-800 text-xs font-extrabold flex items-center justify-center shrink-0&quot;&gt;${L[i]}&lt;/span&gt;&lt;span&gt;${o}&lt;/span&gt;&lt;/button&gt;`;
-}).join(&#39;&#39;)}&lt;/div&gt;
-${rev ? `&lt;div class=&quot;mt-4 p-3 rounded-xl bg-slate-950 border border-emerald-500/30 text-xs text-slate-300&quot;&gt;&lt;strong class=&quot;text-emerald-400&quot;&gt;Explicação:&lt;/strong&gt; ${rev.explanation}&lt;/div&gt;` : &#39;&#39;}
-&lt;/div&gt;
-&lt;/div&gt;
-&lt;div class=&quot;lg:col-span-4 glass rounded-2xl p-4 space-y-2&quot;&gt;&lt;h3 class=&quot;text-sm font-bold&quot;&gt;Placar ao Vivo&lt;/h3&gt;&lt;div id=&quot;board&quot; class=&quot;space-y-2&quot;&gt;${boardHtml(q.players)}&lt;/div&gt;&lt;/div&gt;
-&lt;/div&gt;`;
-document.querySelectorAll(&#39;.obtn&#39;).forEach(b =&gt; b.onclick = () =&gt; { S.ans = +b.dataset.o; socket.emit(&#39;match:answer&#39;, { roomId: S.q.roomId, selectedIndex: S.ans }); render(); });
-} else if (S.view === &#39;podium&#39;) {
-const d = S.pod;
-el.innerHTML = `&lt;div class=&quot;max-w-3xl mx-auto glass rounded-2xl p-6 text-center space-y-5 border border-emerald-500/40&quot;&gt;
-&lt;div class=&quot;text-xs font-bold uppercase text-emerald-400&quot;&gt;Fim de Partida • ${d.roomName}&lt;/div&gt;
-&lt;h2 class=&quot;text-2xl font-extrabold&quot;&gt;${d.disqualified ? &#39;Prêmio Retido (Anti-Cola)&#39; : d.wonPC &gt; 0 ? `Você ficou em ${d.myPos}º e ganhou +${d.wonPC} PayCoins!` : `Você terminou em ${d.myPos}º`}&lt;/h2&gt;
-&lt;div class=&quot;text-left space-y-1.5&quot;&gt;${d.ranking.map(r=&gt;`&lt;div class=&quot;flex justify-between p-2.5 rounded-xl bg-slate-900 text-sm&quot;&gt;&lt;span&gt;&lt;strong class=&quot;text-amber-400 mr-2&quot;&gt;#${r.pos}&lt;/strong&gt;${r.username}&lt;/span&gt;&lt;span&gt;&lt;strong&gt;${r.score} pts&lt;/strong&gt; &lt;span class=&quot;text-emerald-400 font-bold ml-2&quot;&gt;{r.wonPC>0?'+'+r.wonPC+' PC':''}</span></span></div>).join(&#39;&#39;)}&lt;/div&gt; &lt;div class=&quot;text-left space-y-2 max-h-52 overflow-y-auto&quot;&gt;&lt;div class=&quot;text-xs font-bold text-emerald-400&quot;&gt;Caderno de Revisão&lt;/div&gt;${(d.reviewLog||[]).map((x,i)=&gt;<div class="p-2.5 rounded-xl bg-slate-950 text-xs"><div class="font-bold">{i+1}. ${x.prompt}&lt;/div&gt;&lt;div class=&quot;text-emerald-400&quot;&gt;Certa:${x.correctText}&lt;/div&gt;&lt;div class=&quot;text-slate-400&quot;&gt;{x.explanation}</div></div>).join(&#39;&#39;)}&lt;/div&gt; &lt;button id=&quot;bbl&quot; class=&quot;px-6 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm&quot;&gt;Voltar às Salas&lt;/button&gt; &lt;/div&gt;;
-document.getElementById('bbl').onclick = () => { S.view = 'lobby'; render(); };
-} else if (S.view === 'wallet') {
-el.innerHTML = &lt;div class=&quot;grid grid-cols-1 md:grid-cols-2 gap-4&quot;&gt; &lt;div class=&quot;glass rounded-2xl p-5 space-y-3 border border-amber-500/30&quot;&gt; &lt;div class=&quot;text-xs font-bold text-amber-400 uppercase&quot;&gt;PayCoins Totais&lt;/div&gt; &lt;div class=&quot;text-3xl font-extrabold&quot;&gt;${S.user.coins_total} PC&lt;/div&gt; &lt;div class=&quot;grid grid-cols-3 gap-2&quot;&gt;${[[5,50],[10,105],[20,220]].map(([b,p])=&gt;<button data-p="{p}&quot; class=&quot;bpix p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold&quot;&gt;&lt;div class=&quot;text-amber-300&quot;&gt;{p} PC</div><div class="text-slate-400">R$ {b},00&lt;/div&gt;&lt;/button&gt;`).join(&#39;&#39;)}&lt;/div&gt;
-&lt;/div&gt;
-&lt;div class=&quot;glass rounded-2xl p-5 space-y-3 border border-emerald-500/30&quot;&gt;
-&lt;div class=&quot;text-xs font-bold text-emerald-400 uppercase&quot;&gt;Resgatar PayCoins Ganhos via Pix&lt;/div&gt;
-&lt;div class=&quot;text-2xl font-extrabold text-emerald-400&quot;&gt;${S.user.coins_redeemable} PC (R$ ${(S.user.coins_redeemable/10).toFixed(2)})&lt;/div&gt;
-&lt;form id=&quot;wf&quot; class=&quot;space-y-2 text-xs&quot;&gt;
-&lt;input id=&quot;wcpf&quot; required placeholder=&quot;CPF titular (11 números)&quot; class=&quot;w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white&quot; /&gt;
-&lt;input id=&quot;wkey&quot; required placeholder=&quot;Chave Pix&quot; class=&quot;w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white&quot; /&gt;
-&lt;div class=&quot;flex gap-2&quot;&gt;&lt;input id=&quot;wpc&quot; type=&quot;number&quot; min=&quot;100&quot; value=&quot;${Math.max(100,S.user.coins_redeemable)}&quot; required class=&quot;w-24 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white&quot; /&gt;&lt;button class=&quot;flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-extrabold&quot;&gt;Resgatar Pix&lt;/button&gt;&lt;/div&gt;
-&lt;/form&gt;
-&lt;/div&gt;
-&lt;/div&gt;`;
-document.querySelectorAll(&#39;.bpix&#39;).forEach(b =&gt; b.onclick = async () =&gt; {
-const r = await fetch(&#39;/api/pix/deposit&#39;, { method:&#39;POST&#39;, headers:{&#39;Content-Type&#39;:&#39;application/json&#39;}, body:JSON.stringify({ userId: S.user.id, coinsAmount: +b.dataset.p }) });
-const d = await r.json(); if (d.user) { S.user = d.user; toast(&#39;+&#39; + b.dataset.p + &#39; PC creditados (Pix Teste)!&#39;, &#39;success&#39;); render(); }
-});
-document.getElementById(&#39;wf&#39;).onsubmit = async e =&gt; {
-e.preventDefault();
-const r = await fetch(&#39;/api/pix/withdraw&#39;, { method:&#39;POST&#39;, headers:{&#39;Content-Type&#39;:&#39;application/json&#39;}, body:JSON.stringify({ userId: S.user.id, cpf: wcpf.value, pixKey: wkey.value, amountPC: +wpc.value }) });
-const d = await r.json(); if (!r.ok) return toast(d.error, &#39;danger&#39;);
-S.user = d.user; toast(&#39;Resgate Pix enviado!&#39;, &#39;success&#39;); render();
-};
-} else if (S.view === &#39;ranking&#39;) {
-el.innerHTML = `&lt;div class=&quot;glass rounded-2xl p-6 space-y-3&quot;&gt;&lt;h2 class=&quot;text-xl font-extrabold&quot;&gt;Ranking ao Vivo&lt;/h2&gt;${S.lb.map((u,i)=&gt;`&lt;div class=&quot;flex justify-between p-3 rounded-xl bg-slate-900 text-sm&quot;&gt;&lt;span&gt;&lt;strong class=&quot;text-amber-400 mr-2&quot;&gt;#{i+1}</strong>{u.username}&lt;/span&gt;&lt;span class=&quot;text-emerald-400 font-bold&quot;&gt;{u.wins} vitórias • ${u.coins_redeemable} PC</span></div>).join(&#39;&#39;) || &#39;&lt;p class=&quot;text-xs text-slate-400&quot;&gt;Jogue a primeira partida para aparecer aqui!&lt;/p&gt;&#39;}&lt;/div&gt;;
-}
-}
-​document.querySelectorAll('.tab-btn').forEach(b => b.onclick = () => {
-S.view = b.dataset.tab;
-if (S.view === 'wallet') loadWallet(); else if (S.view === 'ranking') loadLb(); else render();
-});
-document.getElementById('nav-home').onclick = () => { if (S.user) { S.view = 'lobby'; render(); } };
-render();
-</script>
+  <div id="toasts" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4"></div>
+  <header class="sticky top-0 z-40 border-b border-slate-800 bg-[#070B14]/90 backdrop-blur-md">
+    <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
+      <button id="nav-home" class="flex items-center gap-2 font-extrabold text-base text-white">
+        <span class="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-indigo-600 flex items-center justify-center text-slate-950">⚡</span>
+        <span>Pay My <span class="text-emerald-400">Quiz</span></span>
+      </button>
+      <nav id="main-nav" class="hidden items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
+        <button data-tab="lobby" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-emerald-300 bg-emerald-500/15">Salas</button>
+        <button data-tab="wallet" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white">Carteira</button>
+        <button data-tab="ranking" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold text-slate-400 hover:text-white">Ranking</button>
+      </nav>
+      <div id="wallet-pill" class="hidden items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold">
+        <span class="text-amber-300" id="hdr-pc">0 PC</span>
+        <span class="text-slate-600">|</span>
+        <span class="text-emerald-400" id="hdr-red">Resg.: 0 PC</span>
+      </div>
+    </div>
+  </header>
+  <main id="app" class="flex-1 max-w-6xl w-full mx-auto px-4 py-6">
+    <div class="max-w-md mx-auto py-12"><div class="glass rounded-2xl p-6 text-center space-y-3 border border-emerald-500/30">
+      <h1 class="text-2xl font-extrabold">Pay My Quiz Online</h1>
+      <p id="boot-msg" class="text-xs text-slate-400">Conectando ao servidor multiplayer...</p>
+    </div></div>
+  </main>
+  <div id="modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 p-4"></div>
+
+  <script>
+    const socket = (typeof io !== 'undefined') ? io() : { on(){}, emit(){} };
+    const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0 };
+
+    function toast(msg, type='info') {
+      const box = document.getElementById('toasts');
+      const cls = { info:'bg-slate-900 border-slate-700', success:'bg-emerald-950 border-emerald-500', warning:'bg-amber-950 border-amber-500', danger:'bg-rose-950 border-rose-500' }[type] || 'bg-slate-900 border-slate-700';
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-sm font-semibold text-white ${cls}`;
+      el.textContent = msg; box.appendChild(el); setTimeout(() => el.remove(), 3600);
+    }
+
+    function updHdr() {
+      const nav = document.getElementById('main-nav'), pill = document.getElementById('wallet-pill');
+      if (!S.user) { nav.classList.add('hidden'); pill.classList.add('hidden'); return; }
+      nav.classList.remove('hidden'); nav.classList.add('flex');
+      pill.classList.remove('hidden'); pill.classList.add('flex');
+      document.getElementById('hdr-pc').textContent = S.user.coins_total + ' PC';
+      document.getElementById('hdr-red').textContent = 'Resg.: ' + S.user.coins_redeemable + ' PC';
+    }
+
+    function sendBlur() { if (S.view === 'arena' && S.room) socket.emit('match:anticheat', { roomId: S.room.roomId, eventType: 'TAB_BLUR' }); }
+    document.addEventListener('visibilitychange', () => { if (document.hidden) sendBlur(); });
+    window.addEventListener('blur', sendBlur);
+
+    socket.on('lobby:update', r => { S.rooms = r; if (S.view === 'lobby') render(); });
+    socket.on('wallet:update', u => { if (u) { S.user = u; updHdr(); } });
+    socket.on('room:state', rs => { S.room = rs; if (rs.status === 'WAITING') { S.view = 'waiting'; render(); } });
+    socket.on('match:countdown', d => toast(d.message, 'success'));
+    socket.on('match:anticheat_alert', d => toast(d.message, d.severity));
+    socket.on('match:board_update', p => { if (S.q) { S.q.players = p; const b = document.getElementById('board'); if (b) b.innerHTML = boardHtml(p); } });
+
+    socket.on('match:question', q => {
+      if (S.tInt) clearInterval(S.tInt);
+      S.view = 'arena'; S.q = q; S.ans = null; S.rev = null; S.ms = q.timePerQ * 1000;
+      const t0 = Date.now(); render();
+      S.tInt = setInterval(() => {
+        S.ms = Math.max(0, q.timePerQ * 1000 - (Date.now() - t0));
+        const bar = document.getElementById('tbar'), txt = document.getElementById('ttxt');
+        if (bar && txt) { bar.style.width = (S.ms / (q.timePerQ * 1000)) * 100 + '%'; txt.textContent = (S.ms / 1000).toFixed(1) + 's'; }
+        if (S.ms <= 0) clearInterval(S.tInt);
+      }, 60);
+    });
+
+    socket.on('match:reveal', d => { if (S.tInt) clearInterval(S.tInt); S.rev = d; if (S.q) S.q.players = d.players; render(); });
+    socket.on('match:finished', d => {
+      if (S.tInt) clearInterval(S.tInt);
+      S.pod = d; S.room = null; S.view = 'podium'; render();
+      if (d.wonPC > 0 && !d.disqualified && window.confetti) confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
+    });
+
+    function boardHtml(pl = []) {
+      return pl.map((p, i) => `
+        <div class="flex justify-between items-center p-2.5 rounded-xl border ${p.userId === S.user?.id ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-slate-900 border-slate-800'}">
+          <div class="truncate"><span class="text-xs font-extrabold text-amber-400 mr-2">#${i+1}</span><span class="text-xs font-bold text-white">${p.username}</span><div class="text-[10px] ${p.answeredCurrent ? 'text-emerald-400' : 'text-slate-500'}">${p.answeredCurrent ? '● Respondeu' : '○ Pensando...'}</div></div>
+          <div class="text-right"><div class="text-xs font-extrabold">${p.score}</div>${p.lastDelta ? `<div class="text-[10px] font-bold ${p.lastDelta>0?'text-emerald-400':'text-rose-400'}">${p.lastDelta>0?'+':''}${p.lastDelta}</div>` : ''}</div>
+        </div>`).join('');
+    }
+
+    async function loadWallet() {
+      const r = await fetch('/api/wallet/' + S.user.id), d = await r.json();
+      if (d.user) { S.user = d.user; S.ledger = d.ledger || []; updHdr(); render(); }
+    }
+    async function loadLb() { const r = await fetch('/api/leaderboard'); S.lb = await r.json(); render(); }
+
+    function openCreateModal() {
+      const m = document.getElementById('modal');
+      m.innerHTML = `<div class="glass rounded-2xl max-w-md w-full p-6 space-y-3 border border-indigo-500/40">
+        <h3 class="text-lg font-bold">Criar Sala com Amigos</h3>
+        <form id="crf" class="space-y-2.5 text-xs">
+          <input id="crn" required value="Sala dos Amigos" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white" />
+          <select id="crc" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white">${S.categories.map(c=>`<option>${c}</option>`).join('')}</select>
+          <div class="grid grid-cols-2 gap-2">
+            <select id="crm" class="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"><option value="2">2 jogadores</option><option value="4" selected>4 jogadores</option><option value="6">6 jogadores</option><option value="8">8 jogadores</option><option value="10">10 jogadores</option></select>
+            <select id="cre" class="px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white"><option value="0">Grátis</option><option value="10" selected>10 PC</option><option value="20">20 PC</option><option value="50">50 PC</option></select>
+          </div>
+          <div class="flex gap-2 pt-1"><button type="button" id="crcan" class="flex-1 py-2.5 rounded-xl bg-slate-800 font-bold">Cancelar</button><button type="submit" class="flex-1 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold">Criar e Entrar</button></div>
+        </form></div>`;
+      m.classList.remove('hidden'); m.classList.add('flex');
+      document.getElementById('crcan').onclick = () => { m.classList.add('hidden'); m.classList.remove('flex'); };
+      document.getElementById('crf').onsubmit = e => {
+        e.preventDefault();
+        socket.emit('room:create', { name: crn.value, category: crc.value, maxPlayers: +crm.value, entryPC: +cre.value }, res => {
+          m.classList.add('hidden'); m.classList.remove('flex');
+          if (res.ok) socket.emit('room:join', { roomId: res.roomId }); else toast(res.error, 'danger');
+        });
+      };
+    }
+
+    function render() {
+      updHdr();
+      const el = document.getElementById('app');
+      if (S.view === 'login') {
+        el.innerHTML = `<div class="max-w-md mx-auto py-12"><div class="glass rounded-2xl p-6 sm:p-8 space-y-4 border border-emerald-500/30">
+          <h1 class="text-2xl font-extrabold text-center">Pay My Quiz Online</h1>
+          <p class="text-xs text-slate-400 text-center">Escolha seu apelido para jogar ao vivo com seus amigos (você começa com <strong>500 PayCoins</strong> de teste).</p>
+          <form id="lf" class="space-y-3"><input id="lu" required maxlength="24" placeholder="Seu apelido (ex: Joao_CE)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" />
+          <button class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm">Entrar nas Salas ao Vivo</button></form>
+        </div></div>`;
+        document.getElementById('lf').onsubmit = async e => {
+          e.preventDefault();
+          const r = await fetch('/api/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ username: lu.value.trim() }) });
+          const d = await r.json();
+          if (!r.ok) return toast(d.error, 'danger');
+          S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
+          socket.emit('auth', { userId: d.user.id }); S.view = 'lobby'; render();
+        };
+      } else if (S.view === 'lobby') {
+        const list = S.cat === 'Todas' ? S.rooms : S.rooms.filter(r => r.category === S.cat);
+        el.innerHTML = `<div class="space-y-5">
+          <div class="glass rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-emerald-500/30">
+            <div><h2 class="text-xl font-extrabold">Salas Multiplayer ao Vivo (100% PayCoins)</h2><p class="text-xs text-slate-300 mt-0.5">A partida começa <strong>automaticamente</strong> assim que a sala atingir a lotação máxima!</p></div>
+            <button id="bcr" class="px-4 py-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 font-bold text-sm shrink-0">+ Criar Sala com Amigos</button>
+          </div>
+          <div class="flex gap-2 overflow-x-auto pb-1">${['Todas',...S.categories].map(c=>`<button data-c="${c}" class="cbtn shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border ${S.cat===c?'bg-emerald-500 text-slate-950 border-emerald-400':'bg-slate-900 text-slate-300 border-slate-800'}">${c}</button>`).join('')}</div>
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">${list.map(r => {
+            const busy = r.status !== 'WAITING', pct = Math.round((r.currentPlayers / r.maxPlayers) * 100);
+            return `<div class="glass rounded-2xl p-5 flex flex-col justify-between gap-3 border ${r.currentPlayers>0&&!busy?'border-emerald-500/50':'border-slate-800'}">
+              <div><div class="flex justify-between text-[11px] mb-2"><span class="px-2 py-0.5 rounded-full font-bold ${busy?'bg-amber-500/20 text-amber-300':'bg-emerald-500/15 text-emerald-300'}">${busy?'Em andamento':`Na sala: ${r.currentPlayers} / ${r.maxPlayers}`}</span><span class="text-slate-400">${r.timePerQ}s</span></div>
+              <h3 class="font-bold text-base">${r.name}</h3><p class="text-xs text-slate-400">${r.category}</p>
+              <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden mt-2.5"><div class="h-full bg-emerald-500" style="width:${pct}%"></div></div></div>
+              <div class="grid grid-cols-2 bg-slate-950/70 p-2.5 rounded-xl text-xs"><div><span class="text-[10px] text-slate-400 block">ENTRADA</span><strong class="text-amber-300">${r.entryPC===0?'GRÁTIS':r.entryPC+' PC'}</strong></div><div class="text-right"><span class="text-[10px] text-slate-400 block">PRÊMIO</span><strong class="text-emerald-400">${r.economy.netPrizePC} PC</strong></div></div>
+              <button data-j="${r.id}" ${busy?'disabled':''} class="jbtn w-full py-2.5 rounded-xl font-bold text-sm ${busy?'bg-slate-800 text-slate-500':'bg-emerald-500 hover:bg-emerald-400 text-slate-950'}">${busy?'Jogando...':`Entrar (${r.currentPlayers}/${r.maxPlayers})`}</button>
+            </div>`;
+          }).join('')}</div></div>`;
+        document.getElementById('bcr').onclick = openCreateModal;
+        document.querySelectorAll('.cbtn').forEach(b => b.onclick = () => { S.cat = b.dataset.c; render(); });
+        document.querySelectorAll('.jbtn').forEach(b => b.onclick = () => socket.emit('room:join', { roomId: b.dataset.j }, r => { if (r && !r.ok) toast(r.error, 'warning'); }));
+      } else if (S.view === 'waiting') {
+        const r = S.room;
+        el.innerHTML = `<div class="max-w-xl mx-auto py-8"><div class="glass rounded-2xl p-6 text-center space-y-4 border border-emerald-500/40">
+          <div class="text-xs font-bold uppercase text-emerald-400">Aguardando Fechar a Sala</div>
+          <h2 class="text-2xl font-extrabold">${r.name}</h2>
+          <div class="text-3xl font-black text-amber-300">${r.players.length} / ${r.maxPlayers} <span class="text-sm text-slate-400 font-semibold">jogadores</span></div>
+          <p class="text-xs text-slate-400">Mande este link no WhatsApp dos amigos! Assim que bater ${r.maxPlayers}/${r.maxPlayers}, o jogo inicia sozinho.</p>
+          <div class="grid grid-cols-2 gap-2 text-left">${r.players.map(p=>`<div class="p-2.5 rounded-xl bg-slate-900 border border-emerald-500/30 text-xs font-bold text-emerald-300">● ${p.username}</div>`).join('')}</div>
+          <div class="flex flex-wrap justify-center gap-2 pt-2">
+            <button id="blv" class="px-4 py-2 rounded-xl bg-slate-800 text-xs font-bold">Sair e Estornar</button>
+            <button id="bfb" class="px-4 py-2 rounded-xl bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 text-xs font-bold">Completar com Bots (Teste Solo)</button>
+          </div>
+        </div></div>`;
+        document.getElementById('blv').onclick = () => { socket.emit('room:leave', { roomId: r.roomId }); S.room = null; S.view = 'lobby'; render(); };
+        document.getElementById('bfb').onclick = () => socket.emit('room:fill_bots', { roomId: r.roomId });
+      } else if (S.view === 'arena') {
+        const q = S.q, rev = S.rev, L = ['A','B','C','D'];
+        el.innerHTML = `<div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div class="lg:col-span-8 space-y-3">
+            <div class="glass rounded-2xl p-3.5 flex justify-between items-center text-xs font-bold"><span class="text-indigo-300">Pergunta ${q.index+1}/${q.total} • ${q.category}</span><span id="ttxt" class="font-mono text-emerald-400">${(S.ms/1000).toFixed(1)}s</span></div>
+            <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden"><div id="tbar" class="h-full bg-emerald-500" style="width:100%"></div></div>
+            <div class="glass rounded-2xl p-6 noselect border border-slate-700">
+              <h2 class="text-lg sm:text-2xl font-bold mb-5">${q.prompt}</h2>
+              <div class="grid gap-2.5">${q.options.map((o,i) => {
+                let c = 'bg-slate-900 hover:bg-slate-800 border-slate-700';
+                if (rev) c = i===rev.correctIndex ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200' : S.ans===i ? 'bg-rose-500/20 border-rose-500 text-rose-200' : 'bg-slate-900/40 border-slate-800 text-slate-500';
+                else if (S.ans===i) c = 'bg-indigo-500/25 border-indigo-400';
+                return `<button data-o="${i}" ${S.ans!==null||rev?'disabled':''} class="obtn w-full text-left p-4 rounded-xl border font-semibold flex items-center gap-3 ${c}"><span class="w-7 h-7 rounded-lg bg-slate-800 text-xs font-extrabold flex items-center justify-center shrink-0">${L[i]}</span><span>${o}</span></button>`;
+              }).join('')}</div>
+              ${rev ? `<div class="mt-4 p-3 rounded-xl bg-slate-950 border border-emerald-500/30 text-xs text-slate-300"><strong class="text-emerald-400">Explicação:</strong> ${rev.explanation}</div>` : ''}
+            </div>
+          </div>
+          <div class="lg:col-span-4 glass rounded-2xl p-4 space-y-2"><h3 class="text-sm font-bold">Placar ao Vivo</h3><div id="board" class="space-y-2">${boardHtml(q.players)}</div></div>
+        </div>`;
+        document.querySelectorAll('.obtn').forEach(b => b.onclick = () => { S.ans = +b.dataset.o; socket.emit('match:answer', { roomId: S.q.roomId, selectedIndex: S.ans }); render(); });
+      } else if (S.view === 'podium') {
+        const d = S.pod;
+        el.innerHTML = `<div class="max-w-3xl mx-auto glass rounded-2xl p-6 text-center space-y-5 border border-emerald-500/40">
+          <div class="text-xs font-bold uppercase text-emerald-400">Fim de Partida • ${d.roomName}</div>
+          <h2 class="text-2xl font-extrabold">${d.disqualified ? 'Prêmio Retido (Anti-Cola)' : d.wonPC > 0 ? `Você ficou em ${d.myPos}º e ganhou +${d.wonPC} PayCoins!` : `Você terminou em ${d.myPos}º`}</h2>
+          <div class="text-left space-y-1.5">${d.ranking.map(r=>`<div class="flex justify-between p-2.5 rounded-xl bg-slate-900 text-sm"><span><strong class="text-amber-400 mr-2">#${r.pos}</strong>${r.username}</span><span><strong>${r.score} pts</strong> <span class="text-emerald-400 font-bold ml-2">${r.wonPC>0?'+'+r.wonPC+' PC':''}</span></span></div>`).join('')}</div>
+          <div class="text-left space-y-2 max-h-52 overflow-y-auto"><div class="text-xs font-bold text-emerald-400">Caderno de Revisão</div>${(d.reviewLog||[]).map((x,i)=>`<div class="p-2.5 rounded-xl bg-slate-950 text-xs"><div class="font-bold">${i+1}. ${x.prompt}</div><div class="text-emerald-400">Certa: ${x.correctText}</div><div class="text-slate-400">${x.explanation}</div></div>`).join('')}</div>
+          <button id="bbl" class="px-6 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-sm">Voltar às Salas</button>
+        </div>`;
+        document.getElementById('bbl').onclick = () => { S.view = 'lobby'; render(); };
+      } else if (S.view === 'wallet') {
+        el.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="glass rounded-2xl p-5 space-y-3 border border-amber-500/30">
+            <div class="text-xs font-bold text-amber-400 uppercase">PayCoins Totais</div>
+            <div class="text-3xl font-extrabold">${S.user.coins_total} PC</div>
+            <div class="grid grid-cols-3 gap-2">${[[5,50],[10,105],[20,220]].map(([b,p])=>`<button data-p="${p}" class="bpix p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold"><div class="text-amber-300">${p} PC</div><div class="text-slate-400">R$ ${b},00</div></button>`).join('')}</div>
+          </div>
+          <div class="glass rounded-2xl p-5 space-y-3 border border-emerald-500/30">
+            <div class="text-xs font-bold text-emerald-400 uppercase">Resgatar PayCoins Ganhos via Pix</div>
+            <div class="text-2xl font-extrabold text-emerald-400">${S.user.coins_redeemable} PC (R$ ${(S.user.coins_redeemable/10).toFixed(2)})</div>
+            <form id="wf" class="space-y-2 text-xs">
+              <input id="wcpf" required placeholder="CPF titular (11 números)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white" />
+              <input id="wkey" required placeholder="Chave Pix" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white" />
+              <div class="flex gap-2"><input id="wpc" type="number" min="100" value="${Math.max(100,S.user.coins_redeemable)}" required class="w-24 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white" /><button class="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-extrabold">Resgatar Pix</button></div>
+            </form>
+          </div>
+        </div>`;
+        document.querySelectorAll('.bpix').forEach(b => b.onclick = async () => {
+          const r = await fetch('/api/pix/deposit', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id, coinsAmount: +b.dataset.p }) });
+          const d = await r.json(); if (d.user) { S.user = d.user; toast('+' + b.dataset.p + ' PC creditados (Pix Teste)!', 'success'); render(); }
+        });
+        document.getElementById('wf').onsubmit = async e => {
+          e.preventDefault();
+          const r = await fetch('/api/pix/withdraw', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id, cpf: wcpf.value, pixKey: wkey.value, amountPC: +wpc.value }) });
+          const d = await r.json(); if (!r.ok) return toast(d.error, 'danger');
+          S.user = d.user; toast('Resgate Pix enviado!', 'success'); render();
+        };
+      } else if (S.view === 'ranking') {
+        el.innerHTML = `<div class="glass rounded-2xl p-6 space-y-3"><h2 class="text-xl font-extrabold">Ranking ao Vivo</h2>${S.lb.map((u,i)=>`<div class="flex justify-between p-3 rounded-xl bg-slate-900 text-sm"><span><strong class="text-amber-400 mr-2">#${i+1}</strong>${u.username}</span><span class="text-emerald-400 font-bold">${u.wins} vitórias • ${u.coins_redeemable} PC</span></div>`).join('') || '<p class="text-xs text-slate-400">Jogue a primeira partida para aparecer aqui!</p>'}</div>`;
+      }
+    }
+
+    document.querySelectorAll('.tab-btn').forEach(b => b.onclick = () => {
+      S.view = b.dataset.tab;
+      if (S.view === 'wallet') loadWallet(); else if (S.view === 'ranking') loadLb(); else render();
+    });
+    document.getElementById('nav-home').onclick = () => { if (S.user) { S.view = 'lobby'; render(); } };
+    try { render(); } catch (err) {
+      const bm = document.getElementById('boot-msg');
+      if (bm) { bm.textContent = 'Erro ao iniciar: ' + err.message; bm.className = 'text-xs text-rose-400 font-bold'; }
+    }
+  </script>
 </body>
 </html>
