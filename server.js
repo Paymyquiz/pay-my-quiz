@@ -555,35 +555,30 @@ function compactBoard(fullBoard) {
   return { top10: fullBoard.slice(0, 10), totalPlayers: fullBoard.length };
 }
 
-async function startMatch(room) {
+function startMatch(room) {
   try {
     room.status = 'COUNTDOWN';
     if (room.isOfficial && room.template) spawnOfficialRoom(room.template);
     io.emit('lobby:update', lobbySnap());
 
-  const pids = room.players.map(p => p.userId);
-  const seen = new Set();
-  pids.forEach(id => { const st = seenByUser.get(id); if (st) st.forEach(q => seen.add(q)); });
-  const isAll = room.category === 'Aleatório (Todos os Temas)';
-  const unseenCount = STATIC_QS.filter(q => (isAll || q.c === room.category) && !seen.has(q.uid)).length;
+    const pids = room.players.map(p => p.userId);
+    // Atualiza a tela de espera imediatamente para 10/10
+    io.to(room.id).emit('room:state', { roomId: room.id, name: room.name, category: room.category, maxPlayers: room.maxPlayers, qCount: room.qCount, entryPC: room.entryPC, economy: room.economy, status: room.status, players: room.players.slice(0, 20), totalJoined: room.players.length });
+    io.to(room.id).emit('match:countdown', { message: `🔥 Sala lotada (${room.players.length}/${room.maxPlayers})! Começando em 2 segundos...` });
 
-  io.to(room.id).emit('match:countdown', { message: `🔥 Sala lotada (${room.players.length}/${room.maxPlayers})! Preparando ${room.qCount} perguntas fiéis de ${room.category}...` });
+    // IA gera novas perguntas em SEGUNDO PLANO (nunca trava o início da sala!)
+    if (process.env.GEMINI_API_KEY) {
+      generateAIQuestionsBatch(room.category).catch(() => {});
+    }
 
-  // Se tiver GEMINI_API_KEY e poucas perguntas inéditas do tema, gera +12 da IA ANTES de iniciar (timeout máx 4s)
-  if (unseenCount < room.qCount && process.env.GEMINI_API_KEY) {
-    await Promise.race([
-      generateAIQuestionsBatch(room.category),
-      new Promise(r => setTimeout(r, 4000))
-    ]);
-  }
-  room.questions = pickQuestions(room.category, room.qCount, pids);
+    room.questions = pickQuestions(room.category, room.qCount, pids);
     setTimeout(() => {
       try {
         room.status = 'IN_PROGRESS';
         room.currentQIndex = 0;
         sendQ(room);
       } catch (e) { console.error('[sendQ error]', e.message); }
-    }, 2200);
+    }, 1500);
   } catch (err) {
     console.error('[startMatch error]', err.message);
     room.questions = pickQuestions(room.category, room.qCount, []);
@@ -602,6 +597,10 @@ function sendQ(room) {
   const board = compactBoard(sortBoard(room));
   const qPayload = { roomId: room.id, index: room.currentQIndex, total: room.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: room.timePerQ, board };
   io.to(room.id).emit('match:question', qPayload);
+  room.players.filter(p => !p.isBot && p.socketId).forEach(p => {
+    const sk = io.sockets.sockets.get(p.socketId);
+    if (sk && !sk.rooms.has(room.id)) { sk.join(room.id); sk.emit('match:question', qPayload); }
+  });
 
   room.players.filter(p => p.isBot).forEach(bot => {
     const d = Math.floor(1500 + Math.random() * ((room.timePerQ - 2) * 1000));
@@ -1169,5 +1168,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.6 (Fix Bots & Reconexão de Sala) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.7 (Início Instantâneo 1.5s) rodando na porta ${PORT}`));
 });
