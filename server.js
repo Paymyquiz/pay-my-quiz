@@ -556,9 +556,10 @@ function compactBoard(fullBoard) {
 }
 
 async function startMatch(room) {
-  room.status = 'COUNTDOWN';
-  if (room.isOfficial && room.template) spawnOfficialRoom(room.template);
-  io.emit('lobby:update', lobbySnap());
+  try {
+    room.status = 'COUNTDOWN';
+    if (room.isOfficial && room.template) spawnOfficialRoom(room.template);
+    io.emit('lobby:update', lobbySnap());
 
   const pids = room.players.map(p => p.userId);
   const seen = new Set();
@@ -576,11 +577,20 @@ async function startMatch(room) {
     ]);
   }
   room.questions = pickQuestions(room.category, room.qCount, pids);
-  setTimeout(() => {
+    setTimeout(() => {
+      try {
+        room.status = 'IN_PROGRESS';
+        room.currentQIndex = 0;
+        sendQ(room);
+      } catch (e) { console.error('[sendQ error]', e.message); }
+    }, 2200);
+  } catch (err) {
+    console.error('[startMatch error]', err.message);
+    room.questions = pickQuestions(room.category, room.qCount, []);
     room.status = 'IN_PROGRESS';
     room.currentQIndex = 0;
     sendQ(room);
-  }, 2800);
+  }
 }
 
 function sendQ(room) {
@@ -590,7 +600,8 @@ function sendQ(room) {
   room.questionStartTs = Date.now();
   room.players.forEach(p => { p.answeredCurrent = false; p.lastDelta = 0; });
   const board = compactBoard(sortBoard(room));
-  io.to(room.id).emit('match:question', { roomId: room.id, index: room.currentQIndex, total: room.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: room.timePerQ, board });
+  const qPayload = { roomId: room.id, index: room.currentQIndex, total: room.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: room.timePerQ, board };
+  io.to(room.id).emit('match:question', qPayload);
 
   room.players.filter(p => p.isBot).forEach(bot => {
     const d = Math.floor(1500 + Math.random() * ((room.timePerQ - 2) * 1000));
@@ -972,6 +983,19 @@ io.on('connection', socket => {
   socket.on('auth', ({ userId }) => {
     socket.data.userId = userId;
     socket.emit('lobby:update', lobbySnap());
+    for (const r of rooms.values()) {
+      const me = r.players.find(p => p.userId === userId);
+      if (me) {
+        me.socketId = socket.id;
+        socket.join(r.id);
+        socket.data.roomId = r.id;
+        if (r.status === 'IN_PROGRESS' && r.questions[r.currentQIndex]) {
+          const q = r.questions[r.currentQIndex];
+          socket.emit('match:question', { roomId: r.id, index: r.currentQIndex, total: r.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: r.timePerQ, board: compactBoard(sortBoard(r)) });
+        }
+        break;
+      }
+    }
   });
 
   socket.on('room:create', (p, cb) => { if (!socket.data.userId && p?.userId) socket.data.userId = p.userId;
@@ -1031,9 +1055,15 @@ io.on('connection', socket => {
     io.emit('lobby:update', lobbySnap());
   });
 
-  socket.on('room:fill_bots', ({ roomId }) => {
+  socket.on('room:fill_bots', ({ roomId, userId }) => {
+    const uid = socket.data.userId || userId;
+    if (uid) socket.data.userId = uid;
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'WAITING' || !r.players.length) return;
+    socket.join(r.id);
+    socket.data.roomId = r.id;
+    const me = r.players.find(p => p.userId === uid);
+    if (me) me.socketId = socket.id;
     const names = ['Lucas_CE','MarinaDev','RafaelQuiz','Bia_Nerd','ThiagoBR','CamilaPro','Diego_RJ','Fernanda88','GabrielX','Juliana_MG','MatheusHQ','Larissa_SP'];
     let i = 1;
     while (r.players.length < r.maxPlayers) {
@@ -1139,5 +1169,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.5 (Anti-502 Estável) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.6 (Fix Bots & Reconexão de Sala) rodando na porta ${PORT}`));
 });
