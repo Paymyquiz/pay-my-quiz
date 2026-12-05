@@ -52,6 +52,7 @@
       </button>
 
       <div id="hdr-right" class="hidden items-center gap-2">
+        <button id="btn-music" title="Ligar/Desligar Música" class="px-2.5 py-1.5 rounded-xl bg-purple-950/90 border border-purple-400/40 text-xs font-black text-emerald-300 active:scale-95">🎵 ON</button>
         <button id="btn-daily" class="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-[11px] shadow-md active:scale-95">🎁 +10 PC</button>
         <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-950/80 border border-amber-400/40 text-xs font-extrabold">
           <span class="text-amber-300" id="hdr-pc">0 PC</span>
@@ -100,6 +101,69 @@
       err() { this.tone(190, .22, 'sawtooth', .06); if (navigator.vibrate) navigator.vibrate([60, 40, 60]); },
       win() { [523,659,784,1046].forEach((f,i)=>setTimeout(()=>this.tone(f,.22,'triangle',.09), i*100)); }
     };
+
+    // ==================== GERENCIADOR DE MÚSICAS & VOZ ====================
+    const Music = {
+      enabled: (() => { try { return localStorage.getItem('pmq_music') !== 'off'; } catch(e){ return true; } })(),
+      lobby: new Audio('/music-lobby.mp3'),
+      arena: new Audio('/music-arena.mp3'),
+      welcome: new Audio('/voice-welcome.mp3'),
+      current: null,
+      welcomedRoom: null,
+      init() {
+        this.lobby.loop = true; this.lobby.volume = 0.26;
+        this.arena.loop = true; this.arena.volume = 0.30;
+        this.welcome.loop = false; this.welcome.volume = 0.95;
+        this.updateBtn();
+      },
+      updateBtn() {
+        const b = document.getElementById('btn-music');
+        if (!b) return;
+        b.textContent = this.enabled ? '🎵 ON' : '🔇 OFF';
+        b.className = this.enabled
+          ? 'px-2.5 py-1.5 rounded-xl bg-purple-950/90 border border-emerald-400/50 text-xs font-black text-emerald-300 active:scale-95'
+          : 'px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-black text-slate-400 active:scale-95';
+      },
+      playTrack(mode) {
+        if (!this.enabled) { this.lobby.pause(); this.arena.pause(); return; }
+        if (mode === 'arena') {
+          if (this.current !== 'arena') {
+            this.lobby.pause();
+            this.arena.currentTime = 0;
+            this.arena.play().catch(() => {});
+            this.current = 'arena';
+          }
+        } else {
+          if (this.current !== 'lobby') {
+            this.arena.pause();
+            this.lobby.play().catch(() => {});
+            this.current = 'lobby';
+          }
+        }
+      },
+      playWelcome(roomId) {
+        if (!this.enabled || this.welcomedRoom === roomId) return;
+        this.welcomedRoom = roomId;
+        this.lobby.volume = 0.08;
+        this.welcome.currentTime = 0;
+        this.welcome.play().catch(() => {});
+        this.welcome.onended = () => { this.lobby.volume = 0.26; };
+      },
+      toggle() {
+        this.enabled = !this.enabled;
+        try { localStorage.setItem('pmq_music', this.enabled ? 'on' : 'off'); } catch(e){}
+        this.updateBtn();
+        if (!this.enabled) {
+          this.lobby.pause(); this.arena.pause(); this.welcome.pause();
+          this.current = null;
+          toast('🔇 Música desligada.', 'info');
+        } else {
+          this.playTrack(S.view === 'arena' ? 'arena' : 'lobby');
+          toast('🎵 Música ligada!', 'success');
+        }
+      }
+    };
+    Music.init();
 
     const socket = (typeof io !== 'undefined') ? io() : { on(){}, emit(){} };
     const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0, streak:0, chatId:'global', chatName:'Chat Global', chatMsgs:[], chatList:[] };
@@ -167,14 +231,14 @@
       });
     }
     socket.on('wallet:update', u => { if (u) { S.user = u; updHdr(); } });
-    socket.on('room:state', rs => { S.room = rs; if (rs.status === 'WAITING') { S.view = 'waiting'; render(); } });
+    socket.on('room:state', rs => { S.room = rs; if (rs.status === 'WAITING') { S.view = 'waiting'; Music.playTrack('lobby'); Music.playWelcome(rs.roomId); render(); } });
     socket.on('match:countdown', d => { SFX.ok(); toast(d.message, 'success'); });
     socket.on('match:anticheat_alert', d => { SFX.err(); toast(d.message, d.severity); });
     socket.on('match:board_update', b => { if (S.q) { S.q.board = b; const el = document.getElementById('board'); if (el) el.innerHTML = boardHtml(b); } });
 
     socket.on('match:question', q => {
       if (S.tInt) clearInterval(S.tInt);
-      S.view = 'arena'; S.q = q; S.ans = null; S.rev = null; S.ms = q.timePerQ * 1000;
+      S.view = 'arena'; S.q = q; S.ans = null; S.rev = null; S.ms = q.timePerQ * 1000; Music.playTrack('arena');
       const t0 = Date.now(); render();
       S.tInt = setInterval(() => {
         S.ms = Math.max(0, q.timePerQ * 1000 - (Date.now() - t0));
@@ -198,7 +262,7 @@
 
     socket.on('match:finished', d => {
       if (S.tInt) clearInterval(S.tInt);
-      S.pod = d; S.room = null; S.view = 'podium'; S.streak = 0; render();
+      S.pod = d; S.room = null; S.view = 'podium'; S.streak = 0; Music.playTrack('lobby'); render();
       if (d.wonPC > 0 && !d.disqualified) { SFX.win(); if (window.confetti) confetti({ particleCount: 110, spread: 80, origin: { y: 0.6 } }); }
     });
 
@@ -243,7 +307,7 @@
           const d = await r.json();
           if (!r.ok) return toast(d.error, 'danger');
           S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
-          socket.emit('auth', { userId: d.user.id }); SFX.ok(); S.view = 'lobby'; render();
+          socket.emit('auth', { userId: d.user.id }); SFX.ok(); Music.playTrack('lobby'); S.view = 'lobby'; render();
         };
       } else if (S.view === 'lobby') {
         const list = S.cat === 'Todas' ? S.rooms : S.rooms.filter(r => r.category === S.cat);
@@ -503,6 +567,7 @@
       if (S.view === 'wallet') loadWallet(); else if (S.view === 'ranking') loadLb(); else if (S.view === 'chat') openChatChannel(S.chatId || 'global'); else render();
     });
     document.getElementById('nav-home').onclick = () => { if (S.user) { S.view = 'lobby'; render(); } };
+    document.getElementById('btn-music').onclick = () => Music.toggle();
     document.getElementById('btn-daily').onclick = async () => {
       if (!S.user) return;
       const r = await fetch('/api/daily-bonus', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id }) });
