@@ -17,8 +17,14 @@ let Pool = null;
 try { ({ Pool } = require('pg')); } catch (_) { Pool = null; }
 
 const pgPool = (process.env.DATABASE_URL && Pool)
-  ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 15 })
+  ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 10, idleTimeoutMillis: 20000, connectionTimeoutMillis: 10000 })
   : null;
+
+if (pgPool) {
+  pgPool.on('error', (err) => console.error('[PG Pool Idle Error]', err.message));
+}
+process.on('unhandledRejection', (err) => console.error('[UnhandledRejection]', err?.message || err));
+process.on('uncaughtException', (err) => console.error('[UncaughtException]', err?.message || err));
 
 async function initSupabaseDB() {
   if (!pgPool) {
@@ -684,6 +690,7 @@ function checkRateLimit(ip) {
 }
 
 app.post('/api/register', async (req, res) => {
+  try {
   const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
   if (!checkRateLimit(ip)) return res.status(429).json({ error: 'Muitas tentativas. Aguarde 5 minutos.' });
 
@@ -732,6 +739,7 @@ app.post('/api/register', async (req, res) => {
   const token = crypto.randomBytes(24).toString('hex');
   sessions.set(token, u.id);
   res.json({ token, user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
+  } catch (e) { console.error('[Register Error]', e.message); res.status(500).json({ error: 'Erro temporário ao salvar conta. Tente novamente.' }); }
 });
 
 app.post('/api/login', async (req, res) => {
@@ -764,23 +772,36 @@ app.post('/api/login', async (req, res) => {
   res.json({ token, user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
 });
 
-app.post('/api/reset-password', (req, res) => {
-  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
-  if (!checkRateLimit(ip)) return res.status(429).json({ error: 'Muitas tentativas. Aguarde 5 minutos.' });
+app.post('/api/reset-password', async (req, res) => {
+  try {
+    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+    if (!checkRateLimit(ip)) return res.status(429).json({ error: 'Muitas tentativas. Aguarde 5 minutos.' });
 
-  const email = String(req.body?.email || '').trim().toLowerCase();
-  const cpf = String(req.body?.cpf || '').replace(/\D/g, '');
-  const newPassword = String(req.body?.newPassword || '').trim();
-  if (!email || !isValidCPF(cpf)) return res.status(400).json({ error: 'Informe um e-mail e CPF válidos.' });
-  if (newPassword.length < 6) return res.status(400).json({ error: 'A nova senha deve ter no mínimo 6 caracteres.' });
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const cpf = String(req.body?.cpf || '').replace(/\D/g, '');
+    const newPassword = String(req.body?.newPassword || '').trim();
+    if (!email || !isValidCPF(cpf)) return res.status(400).json({ error: 'Informe um e-mail e CPF válidos.' });
+    if (newPassword.length < 6) return res.status(400).json({ error: 'A nova senha deve ter no mínimo 6 caracteres.' });
 
-  const u = usersByEmail.get(email);
-  if (!u || u.cpfHash !== hashCpf(cpf)) {
-    return res.status(404).json({ error: 'E-mail ou CPF não conferem com nenhuma conta cadastrada.' });
+    let u = usersByEmail.get(email);
+    if (!u && pgPool) {
+      const q = await pgPool.query('SELECT * FROM pmq_users WHERE LOWER(email) = $1 LIMIT 1', [email]);
+      if (q.rows.length) {
+        const r = q.rows[0];
+        u = { id: r.id, username: r.username, fullName: r.full_name, email: r.email, cpfHash: r.cpf_hash, cpfMasked: r.cpf_masked, passwordHash: r.password_hash, termsAcceptedAt: r.terms_accepted_at, termsAcceptedIp: r.terms_accepted_ip, coins_total: r.coins_total, coins_redeemable: r.coins_redeemable, wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date };
+        usersByEmail.set(u.email.toLowerCase(), u); usersByName.set(u.username.toLowerCase(), u); usersById.set(u.id, u);
+      }
+    }
+    if (!u || u.cpfHash !== hashCpf(cpf)) {
+      return res.status(404).json({ error: 'Nenhuma conta encontrada com esse e-mail e CPF. Toque em "Criar Conta (+18)" para cadastrar!' });
+    }
+    u.passwordHash = hashPassword(newPassword);
+    await syncUserToDB(u);
+    res.json({ ok: true, message: 'Senha redefinida com sucesso! Agora faça login.' });
+  } catch (e) {
+    console.error('[Reset Error]', e.message);
+    res.status(500).json({ error: 'Erro ao redefinir senha. Tente novamente.' });
   }
-  u.passwordHash = hashPassword(newPassword);
-  syncUserToDB(u);
-  res.json({ ok: true, message: 'Senha redefinida com sucesso! Agora faça login com a nova senha.' });
 });
 
 app.get('/api/me', (req, res) => {
@@ -1118,5 +1139,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.4 (Fix Salas + Login Email/Apelido) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.5 (Anti-502 Estável) rodando na porta ${PORT}`));
 });
