@@ -376,18 +376,90 @@ function finishMatch(room) {
   io.emit('lobby:update', lobbySnap());
 }
 
-// ==================== API REST ====================
-app.post('/api/login', (req, res) => {
-  const name = String(req.body?.username || '').trim().slice(0, 24);
-  if (!name) return res.status(400).json({ error: 'Informe um apelido.' });
-  const key = name.toLowerCase();
-  let u = usersByName.get(key);
-  if (!u) {
-    u = { id: crypto.randomUUID(), username: name, coins_total: 500, coins_redeemable: 0, wins: 0, matches_played: 0, xp: 0, level: 1, lastDaily: null };
-    usersByName.set(key, u); usersById.set(u.id, u); seenByUser.set(u.id, new Set());
-    pushTx(u.id, 'Bônus de Boas-Vindas', 500);
+// ==================== API REST (AUTENTICAÇÃO REAL + LGPD +18 + CPF) ====================
+function safeUser(u) {
+  return { id: u.id, username: u.username, fullName: u.fullName, email: u.email, cpfMasked: u.cpfMasked, coins_total: u.coins_total, coins_redeemable: u.coins_redeemable, wins: u.wins, matches_played: u.matches_played, xp: u.xp, level: u.level, lastDaily: u.lastDaily };
+}
+
+function checkRateLimit(ip) {
+  const now = Date.now();
+  const rec = loginAttempts.get(ip) || { count: 0, resetAt: now + 5 * 60 * 1000 };
+  if (now > rec.resetAt) { rec.count = 0; rec.resetAt = now + 5 * 60 * 1000; }
+  rec.count += 1;
+  loginAttempts.set(ip, rec);
+  return rec.count <= 15;
+}
+
+app.post('/api/register', (req, res) => {
+  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+  if (!checkRateLimit(ip)) return res.status(429).json({ error: 'Muitas tentativas. Aguarde 5 minutos.' });
+
+  const username = String(req.body?.username || '').trim().slice(0, 24);
+  const fullName = String(req.body?.fullName || '').trim().slice(0, 80);
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const cpf = String(req.body?.cpf || '').replace(/\D/g, '');
+  const birthDate = String(req.body?.birthDate || '');
+  const password = String(req.body?.password || '');
+  const acceptedTerms = Boolean(req.body?.acceptedTerms);
+
+  if (username.length < 3) return res.status(400).json({ error: 'Apelido precisa ter pelo menos 3 letras.' });
+  if (checkModeration(username).blocked) return res.status(400).json({ error: 'Apelido impróprio bloqueado pela moderação.' });
+  if (fullName.length < 5) return res.status(400).json({ error: 'Informe seu nome completo.' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Informe um e-mail válido.' });
+  if (!isValidCPF(cpf)) return res.status(400).json({ error: 'CPF inválido. Verifique os 11 dígitos.' });
+  if (!isAdult18(birthDate)) return res.status(400).json({ error: 'Cadastro permitido apenas para maiores de 18 anos.' });
+  if (password.length < 6) return res.status(400).json({ error: 'A senha deve ter no mínimo 6 caracteres.' });
+  if (!acceptedTerms) return res.status(400).json({ error: 'Você precisa aceitar os Termos de Uso e Política de Privacidade (LGPD).' });
+
+  if (usersByEmail.has(email)) return res.status(409).json({ error: 'Este e-mail já está cadastrado. Faça login.' });
+  if (usersByName.has(username.toLowerCase())) return res.status(409).json({ error: 'Este apelido já está em uso. Escolha outro.' });
+  const cHash = hashCpf(cpf);
+  for (const existing of usersById.values()) {
+    if (existing.cpfHash === cHash) return res.status(409).json({ error: 'Este CPF já possui uma conta cadastrada (proteção anti-multicontas).' });
   }
-  res.json({ user: u, ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
+
+  const u = {
+    id: crypto.randomUUID(),
+    username, fullName, email,
+    cpfHash: cHash,
+    cpfMasked: `***.***.${cpf.slice(6,9)}-${cpf.slice(9,11)}`,
+    passwordHash: hashPassword(password),
+    termsAcceptedAt: new Date().toISOString(),
+    termsAcceptedIp: String(ip),
+    coins_total: 500, coins_redeemable: 0, wins: 0, matches_played: 0, xp: 0, level: 1, lastDaily: null
+  };
+  usersByEmail.set(email, u);
+  usersByName.set(username.toLowerCase(), u);
+  usersById.set(u.id, u);
+  seenByUser.set(u.id, new Set());
+  pushTx(u.id, 'Bônus de Boas-Vindas (Conta Verificada)', 500);
+
+  const token = crypto.randomBytes(24).toString('hex');
+  sessions.set(token, u.id);
+  res.json({ token, user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
+});
+
+app.post('/api/login', (req, res) => {
+  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+  if (!checkRateLimit(ip)) return res.status(429).json({ error: 'Muitas tentativas. Aguarde 5 minutos.' });
+
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const password = String(req.body?.password || '');
+  const u = usersByEmail.get(email);
+  if (!u || !verifyPassword(password, u.passwordHash)) {
+    return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
+  }
+  const token = crypto.randomBytes(24).toString('hex');
+  sessions.set(token, u.id);
+  res.json({ token, user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
+});
+
+app.get('/api/me', (req, res) => {
+  const token = String(req.headers['x-session-token'] || '');
+  const uid = sessions.get(token);
+  const u = uid ? usersById.get(uid) : null;
+  if (!u) return res.status(401).json({ error: 'Sessão expirada.' });
+  res.json({ user: safeUser(u), ledger: ledgerByUser.get(u.id) || [], categories: CATEGORIES, rooms: lobbySnap() });
 });
 
 app.post('/api/daily-bonus', (req, res) => {
@@ -420,7 +492,8 @@ app.post('/api/pix/withdraw', (req, res) => {
   const pc = Number(req.body?.amountPC || 0);
   const cpf = String(req.body?.cpf || '').replace(/\D/g, '');
   if (!u) return res.status(404).json({ error: 'Usuário não encontrado.' });
-  if (cpf.length !== 11) return res.status(400).json({ error: 'CPF precisa ter 11 números.' });
+  if (!isValidCPF(cpf)) return res.status(400).json({ error: 'CPF inválido.' });
+  if (u.cpfHash && hashCpf(cpf) !== u.cpfHash) return res.status(403).json({ error: 'Segurança: o CPF do saque Pix deve ser exatamente igual ao CPF cadastrado na sua conta.' });
   if (pc < 100 || u.coins_redeemable < pc) return res.status(400).json({ error: 'Mínimo 100 PC resgatáveis (ganhos em partidas).' });
   u.coins_total -= pc; u.coins_redeemable -= pc;
   pushTx(u.id, `Resgate Pix (${req.body.pixKey})`, -pc);
@@ -432,41 +505,104 @@ app.get('/api/leaderboard', (req, res) => {
 });
 
 
-// ==================== CHAT GLOBAL & PRIVADO + MODERAÇÃO RIGOROSA ====================
-const chatChannels = new Map(); // id -> { id, name, isPrivate, password, creator, messages: [] }
+// ==================== SEGURANÇA, CPF, +18, SENHA HASH & FILTRO ULTRA-FORTE ====================
+const usersByEmail = new Map();
+const sessions = new Map(); // token -> userId
+const loginAttempts = new Map(); // ip -> { count, resetAt }
+
+function isValidCPF(cpfRaw) {
+  const cpf = String(cpfRaw || '').replace(/\D/g, '');
+  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
+  let sum = 0;
+  for (let i = 0; i < 9; i++) sum += parseInt(cpf[i], 10) * (10 - i);
+  let d1 = (sum * 10) % 11; if (d1 === 10) d1 = 0;
+  if (d1 !== parseInt(cpf[9], 10)) return false;
+  sum = 0;
+  for (let i = 0; i < 10; i++) sum += parseInt(cpf[i], 10) * (11 - i);
+  let d2 = (sum * 10) % 11; if (d2 === 10) d2 = 0;
+  return d2 === parseInt(cpf[10], 10);
+}
+
+function isAdult18(birthDateStr) {
+  if (!birthDateStr) return false;
+  const bd = new Date(birthDateStr);
+  if (isNaN(bd.getTime())) return false;
+  const today = new Date();
+  let age = today.getFullYear() - bd.getFullYear();
+  const m = today.getMonth() - bd.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < bd.getDate())) age--;
+  return age >= 18 && age <= 115;
+}
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+function verifyPassword(password, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [salt, key] = stored.split(':');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return crypto.timingSafeEqual(Buffer.from(key, 'hex'), Buffer.from(derived, 'hex'));
+}
+
+function hashCpf(cpf) {
+  return crypto.createHash('sha256').update(String(cpf).replace(/\D/g, '')).digest('hex');
+}
+
+// ==================== CHAT GLOBAL & PRIVADO + FILTRO ANTI-ÓDIO ULTRA-FORTE ====================
+const chatChannels = new Map();
 chatChannels.set('global', { id: 'global', name: 'Chat Global — Todos os Jogadores', isPrivate: false, password: '', creator: 'Oficial', messages: [
-  { id: 'sys-1', userId: 'system', username: '🛡️ Moderação Pay My Quiz', level: 99, text: 'Bem-vindo ao Chat! Respeito sempre: palavrões, bullying, racismo, xenofobia, machismo e homofobia são bloqueados automaticamente.', at: new Date().toISOString(), isSystem: true }
+  { id: 'sys-1', userId: 'system', username: '🛡️ Moderação Pay My Quiz', level: 99, text: 'Bem-vindo! Filtro rigoroso ativo contra palavrões, gírias ofensivas, bullying, racismo, xenofobia, machismo, homofobia e golpes.', at: new Date().toISOString(), isSystem: true }
 ] });
 
-const chatStrikes = new Map(); // userId -> { count, mutedUntil, lastMsgTs }
+const chatStrikes = new Map();
 
-// Lista de raízes proibidas (palavrões, xingamentos, racismo, xenofobia, machismo, homofobia, bullying)
-const BANNED_ROOTS = [
-  'porra','caralho','krl','buceta','boceta','piroca','pica','pau no cu','tomar no cu','tnc','vsf','vtnc','fdp','filho da puta','puta','putinha','vagabunda','vadia','piranha','arrombado','desgracado','otario','imbecil','idiota','burro','retardado','mongoloide','aleijado','lixo humano','se mata','suicida','vai morrer',
-  'macaco','crioulo','preto imundo','preto sujo','escravo','nigger','nigga',
-  'paraiba imundo','baiano preguicoso','nordestino de merda','nordestino burro','volta pro nordeste','favelado imundo','venezuelano lixo',
-  'viado','veado','bicha','bichinha','boiola','sapatona','traveco','maricas','baitola','viadinho',
-  'mulher e burra','lugar de mulher','cozinha e lugar','macho lixo','vagabundo','corno','merda','bosta','cuzao','cuzona','babaca','escroto','foda','foder','fodase','cacete','pqp','estupro','estuprar','nazista','hitler'
+// Palavras exatas ou curtas (evita falso positivo dentro de palavras normais)
+const BANNED_EXACT = new Set([
+  'cu','cuz','fdp','tnc','vsf','vtnc','pqp','krl','kct','bct','pnc','foda','puta','puto','lixo','verme','corno','corna','noia','vadia','bicha','viado','veado','boiola','biba','pica','rola','pau','xota','xereca','merda','bosta','burro','burra','idiota','otario','otaria','trouxa','babaca','escroto','escrota','imbecil','mongol','macaco','macaca','crioulo','crioula','traveco','sapatona','sapatao','baitola','fresco','quenga','biscate','piranha','rapariga','vagabundo','vagabunda','arrombado','arrombada','desgracado','desgracada','canalha','pilantra','bandido','marginal','cracudo','demente','retardado','retardada','aleijado','aleijada','estupro','estuprar','nazista','hitler','pedofilo','hitlerista','fodase','cacete','caralho','porra','buceta','boceta','piroca','cuzao','cuzona','chifrudo','chifruda','nojento','nojenta','escoria','favelado','favelada'
+]);
+
+// Raízes e frases ofensivas (bloqueadas mesmo coladas ou disfarçadas)
+const BANNED_PHRASES = [
+  'caralho','porra','buceta','boceta','piroca','arrombado','arrombada','desgracado','desgracada','filho da puta','filha da puta','vai tomar no cu','pau no cu','vai se foder','vai se fuder','foda se','foda-se','fodase','cuzinho','cuzao','cuzona','vagabunda','vagabundo','piranha','rapariga','quenga','biscate','putinha','putao','viadinho','bichinha','sapatona','sapatao','traveco','baitola','boiola','retardado','retardada','mongoloide','aleijado','lixo humano','escoria humana','se mata','vai se matar','suicida','vai morrer','tomara que morra',
+  'preto imundo','preto sujo','preta suja','neguinho imundo','neguinho sujo','volta pra senzala','macaco imundo','nigger','nigga',
+  'paraiba imundo','paraiba lixo','baiano preguicoso','nordestino burro','nordestino lixo','nordestino de merda','volta pro nordeste','cearense cabecudo','carioca ladrao','favelado imundo','venezuelano lixo','boliviano lixo',
+  'mulher e burra','lugar de mulher','vai lavar louca','cozinha e lugar','macho escroto','estupro','estuprar','nazista','hitler','pedofilo','ze droguinha','gordo imundo','gorda imunda','baleia imunda',
+  'pix gratis','chama no zap','chama no whats','clica no link','ganhe dinheiro facil','robo do pix','urubu do pix'
 ];
 
 function normalizeForFilter(str) {
   return String(str || '')
     .toLowerCase()
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/7/g, 't').replace(/@/g, 'a').replace(/\$/g, 's')
+    .replace(/ph/g, 'f').replace(/k/g, 'c').replace(/y/g, 'i').replace(/w/g, 'v')
+    .replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e').replace(/4/g, 'a').replace(/5/g, 's').replace(/6/g, 'g').replace(/7/g, 't').replace(/8/g, 'b').replace(/@/g, 'a').replace(/\$/g, 's').replace(/!/g, 'i')
     .replace(/[^a-z\s]/g, ' ')
-    .replace(/(.)\1{2,}/g, '$1$1')
+    .replace(/(.)\1{2,}/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 function checkModeration(text) {
+  const raw = String(text || '').toLowerCase();
+  if (/(https?:\/\/|www\.|wa\.me|t\.me|bit\.ly)/i.test(raw)) {
+    return { blocked: true, reason: 'Links externos e divulgação de golpes não são permitidos no chat.' };
+  }
   const norm = normalizeForFilter(text);
+  const words = norm.split(' ').filter(Boolean);
+  for (const w of words) {
+    if (BANNED_EXACT.has(w)) {
+      return { blocked: true, reason: 'Palavrão, gíria ofensiva ou discurso de ódio bloqueado.' };
+    }
+  }
   const compact = norm.replace(/\s+/g, '');
-  for (const term of BANNED_ROOTS) {
-    const cleanTerm = term.replace(/\s+/g, '');
-    if (norm.includes(term) || (cleanTerm.length >= 4 && compact.includes(cleanTerm))) {
-      return { blocked: true, reason: 'Linguagem ofensiva, palavrão ou discurso de ódio não é permitido.' };
+  for (const phrase of BANNED_PHRASES) {
+    const cleanP = normalizeForFilter(phrase);
+    const compactP = cleanP.replace(/\s+/g, '');
+    if (norm.includes(cleanP) || (compactP.length >= 5 && compact.includes(compactP))) {
+      return { blocked: true, reason: 'Linguagem ofensiva, bullying, preconceito ou spam bloqueado.' };
     }
   }
   return { blocked: false };
@@ -487,6 +623,8 @@ io.on('connection', socket => {
 
   socket.on('room:create', (p, cb) => {
     const u = usersById.get(socket.data.userId);
+    const cleanRoomName = String(p?.name || 'Sala Aberta').trim().slice(0, 34);
+    if (checkModeration(cleanRoomName).blocked) return cb && cb({ ok: false, error: 'Nome de sala impróprio bloqueado pela moderação.' });
     const id = 'pub-' + crypto.randomBytes(3).toString('hex');
     const maxP = Math.max(5, Math.min(100, Number(p?.maxPlayers) || 10));
     const qCnt = Math.max(10, Math.min(15, Number(p?.qCount) || 10));
@@ -619,10 +757,10 @@ io.on('connection', socket => {
     if (mod.blocked) {
       st.count += 1;
       if (st.count >= 3) {
-        st.mutedUntil = now + 5 * 60 * 1000;
+        st.mutedUntil = now + 10 * 60 * 1000;
         st.count = 0;
         chatStrikes.set(u.id, st);
-        return cb && cb({ ok: false, error: '🛡️ 3ª infração! Mensagem bloqueada e chat silenciado por 5 minutos.' });
+        return cb && cb({ ok: false, error: '🛡️ 3ª infração! Mensagem bloqueada e chat silenciado por 10 minutos.' });
       }
       chatStrikes.set(u.id, st);
       return cb && cb({ ok: false, error: `🛡️ Mensagem bloqueada (${st.count}/3): ${mod.reason}` });
@@ -644,4 +782,4 @@ io.on('connection', socket => {
 });
 
 const PORT = Number(process.env.PORT || 3000);
-server.listen(PORT, () => console.log(`⚡ Pay My Quiz v2.1 (Chat Moderado) rodando na porta ${PORT}`));
+server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.0 (Login Seguro + Filtro Ultra) rodando na porta ${PORT}`));
