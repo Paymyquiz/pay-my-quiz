@@ -158,36 +158,40 @@
         try {
           if (!this.enabled || this.welcomedRoom === roomId) return;
           this.welcomedRoom = roomId;
-          const prevVol = this.player.volume;
-          this.player.volume = 0.08;
-          const restore = () => { try { this.player.volume = prevVol || 0.25; } catch(_){} };
-
-          // Voz personalizada anunciando o nome e tema EXATO da sala!
-          if ('speechSynthesis' in window) {
-            window.speechSynthesis.cancel();
-            const cleanCat = String(category || '').replace('&', 'e').replace('(Todos os Temas)', 'de todos os temas');
-            const cleanName = String(roomName || 'Pay My Quiz').replace(/#\d+/g, '').replace('&', 'e');
-            const phrase = `Bem-vindo à sala ${cleanName}! Tema: ${cleanCat}. Prepare-se: quem sabe mais, ganha mais!`;
-            const utter = new SpeechSynthesisUtterance(phrase);
-            utter.lang = 'pt-BR';
-            utter.rate = 1.08;
-            utter.pitch = 1.05;
-            const voices = window.speechSynthesis.getVoices() || [];
-            const ptVoice = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('pt-br')) || voices.find(v => v.lang && v.lang.toLowerCase().startsWith('pt'));
-            if (ptVoice) utter.voice = ptVoice;
-            utter.onend = restore;
-            utter.onerror = () => {
-              this.welcomeFallback.currentTime = 0;
-              this.welcomeFallback.play().catch(() => {});
-              this.welcomeFallback.onended = restore;
-            };
-            window.speechSynthesis.speak(utter);
-          } else {
-            this.welcomeFallback.currentTime = 0;
-            this.welcomeFallback.play().catch(() => {});
-            this.welcomeFallback.onended = restore;
-          }
-        } catch(_){}
+          const VOICE_MAP = {
+            'Aleatório (Todos os Temas)': '/voice-aleatorio.mp3',
+            'Conhecimentos Gerais': '/voice-gerais.mp3',
+            'ENEM & Concursos': '/voice-enem.mp3',
+            'Futebol & Esportes': '/voice-futebol.mp3',
+            'Cultura Pop & Games': '/voice-games.mp3',
+            'Finanças & Negócios': '/voice-financas.mp3',
+            'Tecnologia & IA': '/voice-tech.mp3',
+            'História & Geografia': '/voice-historia.mp3',
+            'Português & Literatura': '/voice-portugues.mp3',
+            'Ciência & Natureza': '/voice-ciencia.mp3',
+            'Saúde & Corpo Humano': '/voice-saude.mp3',
+            'Direito & Cidadania': '/voice-direito.mp3',
+            'Lógica & Matemática': '/voice-logica.mp3',
+            'Cinema & Séries': '/voice-cinema.mp3',
+            'Música & Artes': '/voice-musica.mp3',
+            'Curiosidades do Mundo': '/voice-curiosidades.mp3',
+            'Gastronomia': '/voice-gastronomia.mp3',
+            'Mitologia & Fantasia': '/voice-mitologia.mp3',
+            'Astronomia & Espaço': '/voice-astronomia.mp3',
+            'Empreendedorismo': '/voice-empreendedorismo.mp3',
+            'Atualidades & Brasil': '/voice-brasil.mp3'
+          };
+          const src = VOICE_MAP[category] || '/voice-aleatorio.mp3';
+          const prevVol = this.player ? this.player.volume : 0.25;
+          if (this.player) this.player.volume = 0.08;
+          const restore = () => { try { if (this.player) this.player.volume = prevVol || 0.25; } catch(_){} };
+          if (this.voiceAudio) { try { this.voiceAudio.pause(); } catch(_){} }
+          this.voiceAudio = new Audio(src);
+          this.voiceAudio.volume = 0.98;
+          this.voiceAudio.onended = restore;
+          this.voiceAudio.onerror = restore;
+          this.voiceAudio.play().catch(restore);
+        } catch (_) {}
       },
       toggle() {
         this.enabled = !this.enabled;
