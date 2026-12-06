@@ -223,7 +223,7 @@
       if (!S.user) { hr.classList.add('hidden'); bn.classList.add('hidden'); return; }
       hr.classList.remove('hidden'); hr.classList.add('flex');
       bn.classList.remove('hidden');
-      document.getElementById('hdr-pc').textContent = S.user.coins_total + ' PC';
+      document.getElementById('hdr-pc').textContent = S.user.isGuest ? 'MODO FREE' : (S.user.coins_total + ' PC');
       document.getElementById('hdr-lvl').textContent = 'Nv.' + (S.user.level || 1);
       document.querySelectorAll('.btab').forEach(b => {
         const active = b.dataset.tab === S.view;
@@ -388,8 +388,24 @@
                   <button class="w-full py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm active:scale-95">🛡️ CRIAR CONTA & GANHAR 500 PC</button>
                 </form>
               `}
+              <div class="pt-2 border-t border-purple-500/25 text-center space-y-1.5">
+                <button type="button" id="btn-play-guest" class="w-full py-3 rounded-2xl bg-gradient-to-r from-indigo-600 to-fuchsia-600 hover:brightness-110 text-white font-black text-xs sm:text-sm shadow-lg active:scale-95 transition-transform">
+                  🎮 JOGAR GRÁTIS SEM CADASTRO (Modo Diversão • 0 PC)
+                </button>
+                <div class="text-[10px] text-purple-300/80">Brinque em qualquer um dos 20 temas sem precisar cadastrar nem usar PayCoins!</div>
+              </div>
             </div>
           </div>`;
+
+        document.getElementById('btn-play-guest').onclick = async () => {
+          const r = await fetch('/api/guest', { method:'POST' });
+          const d = await r.json();
+          if (!r.ok) return toast(d.error || 'Erro ao entrar no modo grátis.', 'danger');
+          S.user = d.user; S.ledger = []; S.categories = d.categories; S.rooms = d.rooms;
+          socket.emit('auth', { userId: d.user.id }); SFX.ok(); Music.playTrack('lobby');
+          toast('🎮 Bem-vindo ao Modo Free! Escolha qualquer tema para jogar de graça!', 'success');
+          S.view = 'lobby'; render();
+        };
 
         document.getElementById('atab-login').onclick = () => { S.authTab = 'login'; render(); };
         document.getElementById('atab-reg').onclick = () => { S.authTab = 'register'; render(); };
@@ -502,9 +518,15 @@
                         <div class="text-right"><span class="text-[10px] text-purple-300 block font-bold">PRÊMIO TOTAL</span><strong class="text-emerald-400 text-sm">🏆 ${r.economy.netPrizePC} PC</strong></div>
                       </div>
 
-                      <button data-j="${r.id}" class="jbtn w-full py-3 rounded-2xl neon-btn text-slate-950 font-black text-sm active:scale-95 transition-transform">
-                        ENTRAR NA SALA (${r.currentPlayers}/${r.maxPlayers})
-                      </button>
+                      ${S.user.isGuest ? `
+                        <button data-free-cat="${r.category}" class="fbtn w-full py-3 rounded-2xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 text-white font-black text-sm active:scale-95 transition-transform">
+                          🎮 JOGAR GRÁTIS (0 PC)
+                        </button>
+                      ` : `
+                        <button data-j="${r.id}" class="jbtn w-full py-3 rounded-2xl neon-btn text-slate-950 font-black text-sm active:scale-95 transition-transform">
+                          ENTRAR NA SALA (${r.currentPlayers}/${r.maxPlayers})
+                        </button>
+                      `}
                     </div>
                   </article>`;
               }).join('')}
@@ -512,6 +534,7 @@
           </div>`;
         document.querySelectorAll('.cbtn').forEach(b => b.onclick = () => { S.cat = b.dataset.c; render(); });
         document.querySelectorAll('.jbtn').forEach(b => b.onclick = () => socket.emit('room:join', { roomId: b.dataset.j, userId: S.user?.id }, r => { if (r && !r.ok) toast(r.error, 'warning'); }));
+        document.querySelectorAll('.fbtn').forEach(b => b.onclick = () => socket.emit('room:play_free_theme', { category: b.dataset.freeCat, userId: S.user?.id }, r => { if (r && !r.ok) toast(r.error, 'warning'); }));
       } else if (S.view === 'create') {
         el.innerHTML = `
           <div class="max-w-lg mx-auto glass rounded-3xl p-6 space-y-4 border border-cyan-400/40 shadow-2xl">
@@ -602,6 +625,14 @@
             <button id="bbl" class="w-full sm:w-auto px-8 py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm">⚔️ JOGAR OUTRA SALA</button>
           </div>`;
         document.getElementById('bbl').onclick = () => { S.view = 'lobby'; render(); };
+      } else if (S.view === 'wallet' && S.user.isGuest) {
+        el.innerHTML = `<div class="max-w-md mx-auto glass rounded-3xl p-7 text-center space-y-4 border border-amber-400/40">
+          <div class="text-4xl">🎮</div>
+          <h2 class="text-xl font-black text-white">Você está no Modo Gratuito</h2>
+          <p class="text-xs text-purple-200">No Modo Free você brinca à vontade sem usar PayCoins. Quer ganhar <strong>500 PC de bônus</strong>, disputar prêmios reais e sacar via Pix?</p>
+          <button id="guest-to-reg" class="w-full py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm">✨ CRIAR MINHA CONTA (+18)</button>
+        </div>`;
+        document.getElementById('guest-to-reg').onclick = () => { S.user = null; S.authTab = 'register'; S.view = 'login'; render(); };
       } else if (S.view === 'wallet') {
         el.innerHTML = `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
