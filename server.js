@@ -484,7 +484,8 @@ const THEME_STYLES = {
 
 // 25 Salas Oficiais (Mínimo 10 jog. nas competitivas + Mega Arena 100P + Gratuitas 5 PC)
 const OFFICIAL_TEMPLATES = [
-  { baseId:'mega-100', name:'MEGA ARENA BATTLE ROYALE', category:'Aleatório (Todos os Temas)', entryPC:10, maxPlayers:100, qCount:15, timePerQ:10, featured:true },
+  { baseId:'mega-100', name:'MEGA ARENA BATTLE ROYALE', category:'Aleatório (Todos os Temas)', entryPC:10, maxPlayers:100, qCount:15, timePerQ:10, featured:true, scheduleWindows:[[11,13],[18,20]] },
+  { baseId:'mega-vip-100', name:'MEGA ARENA VIP 50 PC', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:100, qCount:15, timePerQ:10, featured:true, scheduleWindows:[[11,13],[18,20]] },
   { baseId:'pro-20', name:'Torneio Mestres Pro', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:20, qCount:15, timePerQ:10, featured:true },
   { baseId:'free-1', name:'Arena Gratuita — Aquecimento', category:'Aleatório (Todos os Temas)', entryPC:0, maxPlayers:10, qCount:10, timePerQ:11, featured:false },
   { baseId:'cg-10', name:'Arena Conhecimentos Gerais', category:'Conhecimentos Gerais', entryPC:10, maxPlayers:10, qCount:10, timePerQ:9 },
@@ -958,16 +959,111 @@ function pickQuestions(category, count, userIds) {
   });
 }
 
-function calcEco(entryPC, maxPlayers) {
+const disconnectTimers = new Map();
+
+function getBrasiliaHourMin() {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false
+  }).formatToParts(new Date());
+  const hour = Number(parts.find(p => p.type === 'hour')?.value || 0) % 24;
+  const minute = Number(parts.find(p => p.type === 'minute')?.value || 0);
+  return { hour, minute };
+}
+
+function getRoomScheduleStatus(room) {
+  if (!room.scheduleWindows || !room.scheduleWindows.length) {
+    return { isOpenNow: true, scheduleLabel: null, nextOpen: null };
+  }
+  const { hour } = getBrasiliaHourMin();
+  const isOpen = room.scheduleWindows.some(([startH, endH]) => hour >= startH && hour < endH);
+  if (isOpen) {
+    return { isOpenNow: true, scheduleLabel: '🟢 ABERTA AGORA (11h–13h • 18h–20h)', nextOpen: null };
+  }
+  const next = room.scheduleWindows.find(([startH]) => hour < startH) || room.scheduleWindows[0];
+  const nextLabel = `${String(next[0]).padStart(2, '0')}h00`;
+  return { isOpenNow: false, scheduleLabel: `🔒 Abre às ${nextLabel} (Brasília)`, nextOpen: nextLabel };
+}
+
+function calcEco(entryPC, playerCount) {
+  const count = Math.max(1, Number(playerCount) || 1);
   if (entryPC === 0) return { grossPC: 0, housePC: 0, netPrizePC: FREE_ROOM_PRIZE_PC, prizes: [{ pos: 1, pc: FREE_ROOM_PRIZE_PC }] };
-  const grossPC = entryPC * maxPlayers;
+  const grossPC = entryPC * count;
   const housePC = Math.round(grossPC * (RAKE_PCT / 100));
   const netPrizePC = grossPC - housePC;
   let weights = [0.60, 0.25, 0.15];
-  if (maxPlayers >= 100) weights = [0.30, 0.18, 0.12, 0.09, 0.08, 0.06, 0.05, 0.05, 0.04, 0.03]; // Top 10!
-  else if (maxPlayers >= 20) weights = [0.45, 0.22, 0.15, 0.10, 0.08]; // Top 5!
-  else if (maxPlayers <= 5) weights = [0.70, 0.30]; // Top 2!
+  if (count >= 50) weights = [0.30, 0.18, 0.12, 0.09, 0.08, 0.06, 0.05, 0.05, 0.04, 0.03]; // Top 10!
+  else if (count >= 20) weights = [0.45, 0.22, 0.15, 0.10, 0.08]; // Top 5!
+  else if (count <= 5) weights = [0.70, 0.30]; // Top 2!
+  if (count === 1) weights = [1.0];
   return { grossPC, housePC, netPrizePC, prizes: weights.map((w, i) => ({ pos: i + 1, pc: Math.max(1, Math.round(netPrizePC * w)) })) };
+}
+
+function getOfficialTimingRules(maxPlayers) {
+  if (maxPlayers >= 100) return { minPlayers: 10, waitInitSec: 120, waitBonusSec: 20, waitCapSec: 180 };
+  if (maxPlayers >= 15) return { minPlayers: 6, waitInitSec: 60, waitBonusSec: 15, waitCapSec: 120 };
+  return { minPlayers: 4, waitInitSec: 45, waitBonusSec: 15, waitCapSec: 90 };
+}
+
+function roomStatePayload(r) {
+  const currentEco = r.players.length > 0 ? calcEco(r.entryPC, r.players.length) : r.economy;
+  return {
+    roomId: r.id, name: r.name, category: r.category, isOfficial: !!r.isOfficial,
+    creatorId: r.creatorId || null, creator: r.creator,
+    maxPlayers: r.maxPlayers, minPlayers: r.minPlayers || 2,
+    waitBonusSec: r.waitBonusSec || 0, autoStartAt: r.autoStartAt || null,
+    qCount: r.qCount, entryPC: r.entryPC, economy: r.economy, currentEconomy: currentEco,
+    status: r.status, players: r.players.slice(0, 20), totalJoined: r.players.length
+  };
+}
+
+function refreshAutoStartTimer(room, playerJustJoined) {
+  if (!room || room.status !== 'WAITING' || !room.isOfficial || !room.waitInitSec) return;
+  if (room.players.length < room.minPlayers) {
+    if (room.autoStartTimer) { clearTimeout(room.autoStartTimer); room.autoStartTimer = null; }
+    room.autoStartAt = null;
+    room.waitStartedAt = null;
+    return;
+  }
+  const now = Date.now();
+  if (!room.waitStartedAt) {
+    room.waitStartedAt = now;
+    room.autoStartAt = now + room.waitInitSec * 1000;
+  } else if (playerJustJoined && room.waitBonusSec > 0) {
+    const capTs = room.waitStartedAt + room.waitCapSec * 1000;
+    room.autoStartAt = Math.min(capTs, Math.max(room.autoStartAt || now, now) + room.waitBonusSec * 1000);
+  }
+  if (room.autoStartTimer) clearTimeout(room.autoStartTimer);
+  const delay = Math.max(500, (room.autoStartAt || now) - now);
+  room.autoStartTimer = setTimeout(() => {
+    room.autoStartTimer = null;
+    if (room.status === 'WAITING' && room.players.length >= room.minPlayers) {
+      startMatch(room);
+    }
+  }, delay);
+}
+
+function refundPlayerFromRoom(r, userId, reasonLabel) {
+  const idx = r.players.findIndex(x => x.userId === userId);
+  if (idx === -1) return false;
+  const p = r.players[idx];
+  r.players.splice(idx, 1);
+  const key = `${r.id}:${userId}`;
+  if (disconnectTimers.has(key)) { clearTimeout(disconnectTimers.get(key)); disconnectTimers.delete(key); }
+  const u = usersById.get(userId);
+  if (u && r.entryPC > 0) {
+    u.coins_total += r.entryPC;
+    if (p.paidFromRedeemable > 0) u.coins_redeemable += p.paidFromRedeemable;
+    pushTx(u.id, `${reasonLabel} — ${r.name}`, r.entryPC);
+    syncUserToDB(u);
+    if (p.socketId) {
+      const sock = io.sockets.sockets.get(p.socketId);
+      if (sock) sock.emit('wallet:update', u);
+    }
+  }
+  refreshAutoStartTimer(r, false);
+  io.to(r.id).emit('room:state', roomStatePayload(r));
+  io.emit('lobby:update', lobbySnap());
+  return true;
 }
 
 function spawnOfficialRoom(tpl) {
@@ -975,12 +1071,17 @@ function spawnOfficialRoom(tpl) {
   spawnSeq.set(tpl.baseId, n);
   const id = `${tpl.baseId}-${n}`;
   const style = THEME_STYLES[tpl.category] || THEME_STYLES['Conhecimentos Gerais'];
+  const timing = getOfficialTimingRules(tpl.maxPlayers);
   const r = {
     id, baseId: tpl.baseId, isOfficial: true, template: tpl,
     name: n > 1 ? `${tpl.name} #${n}` : tpl.name,
     category: tpl.category, entryPC: tpl.entryPC, maxPlayers: tpl.maxPlayers,
+    minPlayers: timing.minPlayers, waitInitSec: timing.waitInitSec,
+    waitBonusSec: timing.waitBonusSec, waitCapSec: timing.waitCapSec,
+    autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
+    scheduleWindows: tpl.scheduleWindows || null,
     qCount: tpl.qCount, timePerQ: tpl.timePerQ, featured: !!tpl.featured,
-    grad: style.grad, icon: style.icon, creator: 'Oficial',
+    grad: style.grad, icon: style.icon, creator: 'Oficial', creatorId: null,
     economy: calcEco(tpl.entryPC, tpl.maxPlayers),
     status: 'WAITING', players: [], questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
   };
@@ -992,14 +1093,22 @@ OFFICIAL_TEMPLATES.forEach(t => spawnOfficialRoom(t));
 
 function lobbySnap() {
   return Array.from(rooms.values())
-    .filter(r => r.status === 'WAITING') // Mostra sempre todas as salas abertas prontas para entrar!
+    .filter(r => r.status === 'WAITING')
     .sort((a, b) => (b.featured - a.featured) || (b.players.length - a.players.length))
-    .map(r => ({
-      id: r.id, name: r.name, category: r.category, entryPC: r.entryPC, maxPlayers: r.maxPlayers,
-      currentPlayers: r.players.length, qCount: r.qCount, timePerQ: r.timePerQ,
-      featured: r.featured, grad: r.grad, icon: r.icon, creator: r.creator, economy: r.economy
-    }));
+    .map(r => {
+      const sched = getRoomScheduleStatus(r);
+      return {
+        id: r.id, name: r.name, category: r.category, entryPC: r.entryPC,
+        maxPlayers: r.maxPlayers, minPlayers: r.minPlayers || 2, isOfficial: !!r.isOfficial,
+        currentPlayers: r.players.length, qCount: r.qCount, timePerQ: r.timePerQ,
+        featured: r.featured, grad: r.grad, icon: r.icon, creator: r.creator, economy: r.economy,
+        isOpenNow: sched.isOpenNow, scheduleLabel: sched.scheduleLabel, autoStartAt: r.autoStartAt || null
+      };
+    });
 }
+
+// Atualiza o lobby a cada 60s para abrir/fechar automaticamente Mega Arenas às 11h, 13h, 18h e 20h
+setInterval(() => { try { io.emit('lobby:update', lobbySnap()); } catch {} }, 60000);
 
 function pushTx(userId, desc, amount_pc) {
   if (!ledgerByUser.has(userId)) ledgerByUser.set(userId, []);
@@ -1013,23 +1122,30 @@ function sortBoard(room) {
     .map((p, i) => ({ pos: i + 1, userId: p.userId, username: p.username, score: p.score, correctCount: p.correctCount, avgMs: p.avgMs, answeredCurrent: p.answeredCurrent, lastDelta: p.lastDelta, disqualified: p.disqualified }));
 }
 
-// Otimizado para 100 jogadores: envia Top 10 + posição exata do próprio jogador
 function compactBoard(fullBoard) {
   return { top10: fullBoard.slice(0, 10), totalPlayers: fullBoard.length };
 }
 
 function startMatch(room) {
   try {
+    if (room.status !== 'WAITING') return;
+    if (room.autoStartTimer) { clearTimeout(room.autoStartTimer); room.autoStartTimer = null; }
+    room.autoStartAt = null;
     room.status = 'COUNTDOWN';
+    // Cancela timers de desconexão pendentes dessa sala pois a partida começou
+    room.players.forEach(p => {
+      const k = `${room.id}:${p.userId}`;
+      if (disconnectTimers.has(k)) { clearTimeout(disconnectTimers.get(k)); disconnectTimers.delete(k); }
+    });
+    // Prêmio 100% proporcional aos jogadores reais que entraram (zero prejuízo!)
+    room.economy = calcEco(room.entryPC, Math.max(1, room.players.length));
     if (room.isOfficial && room.template) spawnOfficialRoom(room.template);
     io.emit('lobby:update', lobbySnap());
 
     const pids = room.players.filter(p => !p.isBot).map(p => p.userId);
-    // Atualiza a tela de espera imediatamente para 10/10
-    io.to(room.id).emit('room:state', { roomId: room.id, name: room.name, category: room.category, maxPlayers: room.maxPlayers, qCount: room.qCount, entryPC: room.entryPC, economy: room.economy, status: room.status, players: room.players.slice(0, 20), totalJoined: room.players.length });
-    io.to(room.id).emit('match:countdown', { message: `🔥 Sala lotada (${room.players.length}/${room.maxPlayers})! Começando em 2 segundos...` });
+    io.to(room.id).emit('room:state', roomStatePayload(room));
+    io.to(room.id).emit('match:countdown', { message: `🔥 Partida fechada com ${room.players.length} jogadores! Prêmio: ${room.economy.netPrizePC} PC. Começando...` });
 
-    // IA gera novas perguntas em SEGUNDO PLANO (nunca trava o início da sala!)
     if (process.env.GEMINI_API_KEY) {
       generateAIQuestionsBatch(room.category).catch(() => {});
     }
@@ -1050,7 +1166,6 @@ function startMatch(room) {
     sendQ(room);
   }
 }
-
 function sendQ(room) {
   if (room.timer) clearTimeout(room.timer);
   const q = room.questions[room.currentQIndex];
@@ -1485,9 +1600,13 @@ io.on('connection', socket => {
         me.socketId = socket.id;
         socket.join(r.id);
         socket.data.roomId = r.id;
+        const k = `${r.id}:${userId}`;
+        if (disconnectTimers.has(k)) { clearTimeout(disconnectTimers.get(k)); disconnectTimers.delete(k); }
         if (r.status === 'IN_PROGRESS' && r.questions[r.currentQIndex]) {
           const q = r.questions[r.currentQIndex];
           socket.emit('match:question', { roomId: r.id, index: r.currentQIndex, total: r.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: r.timePerQ, board: compactBoard(sortBoard(r)) });
+        } else if (r.status === 'WAITING' || r.status === 'COUNTDOWN') {
+          socket.emit('room:state', roomStatePayload(r));
         }
         break;
       }
@@ -1528,9 +1647,11 @@ io.on('connection', socket => {
     const cat = CATEGORIES.includes(p?.category) ? p.category : CATEGORIES[0];
     const style = THEME_STYLES[cat] || THEME_STYLES['Conhecimentos Gerais'];
     rooms.set(id, {
-      id, isOfficial: false, name: String(p?.name || 'Sala Aberta').trim().slice(0, 34),
-      category: cat, entryPC: entry, maxPlayers: maxP, qCount: qCnt, timePerQ: 9,
-      featured: false, grad: style.grad, icon: style.icon, creator: u ? u.username : 'Jogador',
+      id, isOfficial: false, name: cleanRoomName,
+      category: cat, entryPC: entry, maxPlayers: maxP, minPlayers: 2,
+      waitInitSec: 0, waitBonusSec: 0, waitCapSec: 0, autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
+      scheduleWindows: null, qCount: qCnt, timePerQ: 9,
+      featured: false, grad: style.grad, icon: style.icon, creator: u ? u.username : 'Jogador', creatorId: u ? u.id : null,
       economy: calcEco(entry, maxP), status: 'WAITING', players: [], questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
     });
     io.emit('lobby:update', lobbySnap());
@@ -1545,21 +1666,48 @@ io.on('connection', socket => {
     if (!u) return cb && cb({ ok: false, error: 'Sessão expirada — atualize e entre novamente.' });
     if (!r) return cb && cb({ ok: false, error: 'Esta sala já fechou! Escolha outra sala aberta.' });
     if (r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Esta sala já começou! Escolha a nova sala aberta.' });
-    if (r.players.some(x => x.userId === u.id)) { socket.join(r.id); return cb && cb({ ok: true }); }
+
+    // Se o jogador JÁ está nesta sala (ex: fechou e reabriu o app), reconecta direto na tela de espera!
+    const existing = r.players.find(x => x.userId === u.id);
+    if (existing) {
+      const k = `${r.id}:${u.id}`;
+      if (disconnectTimers.has(k)) { clearTimeout(disconnectTimers.get(k)); disconnectTimers.delete(k); }
+      existing.socketId = socket.id;
+      socket.join(r.id);
+      socket.data.roomId = r.id;
+      socket.emit('room:state', roomStatePayload(r));
+      return cb && cb({ ok: true });
+    }
+
+    // Verifica horário oficial da Mega Arena (11h–13h e 18h–20h Horário de Brasília)
+    const sched = getRoomScheduleStatus(r);
+    if (!sched.isOpenNow) {
+      return cb && cb({ ok: false, error: `⏰ Esta Mega Arena funciona de 11h às 13h e de 18h às 20h (Brasília). Próxima abertura: ${sched.nextOpen}!` });
+    }
+
     if (u.isGuest && r.entryPC > 0) return cb && cb({ ok: false, error: 'Sala com PayCoins! Crie sua conta (+18) para disputar prêmios reais.' });
     if (u.coins_total < r.entryPC) return cb && cb({ ok: false, error: `Você precisa de ${r.entryPC} PC.` });
+
+    let paidFromRedeemable = 0;
     if (r.entryPC > 0) {
       const nonRed = u.coins_total - u.coins_redeemable;
-      const fromRed = Math.max(0, r.entryPC - nonRed);
-      u.coins_total -= r.entryPC; u.coins_redeemable = Math.max(0, u.coins_redeemable - fromRed);
+      paidFromRedeemable = Math.max(0, r.entryPC - nonRed);
+      u.coins_total -= r.entryPC;
+      u.coins_redeemable = Math.max(0, u.coins_redeemable - paidFromRedeemable);
       pushTx(u.id, `Entrada — ${r.name}`, -r.entryPC);
-      syncUserToDB(u); socket.emit('wallet:update', u);
+      syncUserToDB(u);
+      socket.emit('wallet:update', u);
     }
-    r.players.push({ userId: u.id, socketId: socket.id, username: u.username, isBot: false, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] });
-    socket.join(r.id); socket.data.roomId = r.id;
-    io.to(r.id).emit('room:state', { roomId: r.id, name: r.name, category: r.category, maxPlayers: r.maxPlayers, qCount: r.qCount, entryPC: r.entryPC, economy: r.economy, status: r.status, players: r.players.slice(0, 20), totalJoined: r.players.length });
+
+    r.players.push({ userId: u.id, socketId: socket.id, username: u.username, isBot: false, paidFromRedeemable, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] });
+    socket.join(r.id);
+    socket.data.roomId = r.id;
+
+    refreshAutoStartTimer(r, true);
+    io.to(r.id).emit('room:state', roomStatePayload(r));
     io.emit('lobby:update', lobbySnap());
     if (cb) cb({ ok: true });
+
     if (process.env.GEMINI_API_KEY) {
       const catPool = STATIC_QS.filter(q => r.category === 'Aleatório (Todos os Temas)' || q.c === r.category);
       const uSeen = seenByUser.get(u.id) || new Set();
@@ -1569,16 +1717,46 @@ io.on('connection', socket => {
     if (r.players.length >= r.maxPlayers) startMatch(r);
   });
 
-  socket.on('room:leave', ({ roomId }) => {
+  socket.on('room:start_now', ({ roomId, userId }, cb) => {
+    const uid = socket.data.userId || userId;
     const r = rooms.get(roomId || socket.data.roomId);
-    if (!r || r.status !== 'WAITING') return;
-    const idx = r.players.findIndex(x => x.userId === socket.data.userId);
-    if (idx === -1) return;
-    r.players.splice(idx, 1); socket.leave(r.id);
-    const u = usersById.get(socket.data.userId);
-    if (u && r.entryPC > 0) { u.coins_total += r.entryPC; pushTx(u.id, `Estorno — ${r.name}`, r.entryPC); syncUserToDB(u); socket.emit('wallet:update', u); }
-    io.to(r.id).emit('room:state', { roomId: r.id, name: r.name, category: r.category, maxPlayers: r.maxPlayers, qCount: r.qCount, entryPC: r.entryPC, economy: r.economy, status: r.status, players: r.players.slice(0, 20), totalJoined: r.players.length });
-    io.emit('lobby:update', lobbySnap());
+    if (!r || r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Sala não disponível.' });
+    if (r.isOfficial) return cb && cb({ ok: false, error: 'Salas oficiais iniciam automaticamente.' });
+    if (r.creatorId && r.creatorId !== uid) return cb && cb({ ok: false, error: 'Apenas o criador da sala pode iniciar antecipadamente.' });
+    if (r.players.length < 2) return cb && cb({ ok: false, error: 'Aguarde pelo menos 2 jogadores entrarem.' });
+    startMatch(r);
+    if (cb) cb({ ok: true });
+  });
+
+  socket.on('room:leave', ({ roomId, userId }) => {
+    const uid = socket.data.userId || userId;
+    const r = rooms.get(roomId || socket.data.roomId);
+    if (!r || r.status !== 'WAITING' || !uid) return;
+    socket.leave(r.id);
+    if (socket.data.roomId === r.id) socket.data.roomId = null;
+    refundPlayerFromRoom(r, uid, 'Estorno');
+  });
+
+  socket.on('disconnect', () => {
+    const uid = socket.data.userId;
+    if (!uid) return;
+    for (const r of rooms.values()) {
+      if (r.status !== 'WAITING') continue;
+      const p = r.players.find(x => x.userId === uid && x.socketId === socket.id);
+      if (!p) continue;
+      const k = `${r.id}:${uid}`;
+      if (disconnectTimers.has(k)) clearTimeout(disconnectTimers.get(k));
+      // 15s de tolerância para troca rápida de app; se não voltar, remove da sala e estorna 100% dos PCs!
+      const t = setTimeout(() => {
+        disconnectTimers.delete(k);
+        if (r.status !== 'WAITING') return;
+        const stillGone = r.players.find(x => x.userId === uid && x.socketId === socket.id);
+        if (stillGone) {
+          refundPlayerFromRoom(r, uid, 'Estorno automático (saiu do app)');
+        }
+      }, 15000);
+      disconnectTimers.set(k, t);
+    }
   });
 
   socket.on('room:sync', ({ roomId, userId }) => {
@@ -1707,5 +1885,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.2 (Motor Infinito Anti-Repetição + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.4 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
