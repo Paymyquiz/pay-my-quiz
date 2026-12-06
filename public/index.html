@@ -53,6 +53,7 @@
 
       <div id="hdr-right" class="hidden items-center gap-2">
         <button id="btn-music" title="Ligar/Desligar Música" class="px-2.5 py-1.5 rounded-xl bg-purple-950/90 border border-purple-400/40 text-xs font-black text-emerald-300 active:scale-95">🎵 ON</button>
+        <button id="btn-next-song" title="Trocar Música" class="px-2 py-1.5 rounded-xl bg-purple-950/90 border border-purple-400/40 text-xs font-black text-cyan-300 active:scale-95">⏭️</button>
         <button id="btn-daily" class="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-[11px] shadow-md active:scale-95">🎁 +10 PC</button>
         <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-950/80 border border-amber-400/40 text-xs font-extrabold">
           <span class="text-amber-300" id="hdr-pc">0 PC</span>
@@ -102,18 +103,21 @@
       win() { [523,659,784,1046].forEach((f,i)=>setTimeout(()=>this.tone(f,.22,'triangle',.09), i*100)); }
     };
 
-    // ==================== GERENCIADOR DE MÚSICAS & VOZ ====================
+    // ==================== PLAYLIST ROTATIVA + VOZ PERSONALIZADA POR SALA ====================
     const Music = {
       enabled: (() => { try { return localStorage.getItem('pmq_music') !== 'off'; } catch(e){ return true; } })(),
-      lobby: new Audio('/music-lobby.mp3'),
-      arena: new Audio('/music-arena.mp3'),
-      welcome: new Audio('/voice-welcome.mp3'),
-      current: null,
+      lobbyTracks: ['/music-lobby.mp3', '/music-lobby-2.mp3'],
+      arenaTracks: ['/music-arena.mp3', '/music-arena-2.mp3'],
+      lobbyIdx: Math.floor(Math.random() * 2),
+      arenaIdx: Math.floor(Math.random() * 2),
+      player: new Audio(),
+      welcomeFallback: new Audio('/voice-welcome.mp3'),
+      mode: null,
       welcomedRoom: null,
       init() {
-        this.lobby.loop = true; this.lobby.volume = 0.26;
-        this.arena.loop = true; this.arena.volume = 0.30;
-        this.welcome.loop = false; this.welcome.volume = 0.95;
+        this.player.volume = 0.26;
+        this.welcomeFallback.volume = 0.95;
+        this.player.onended = () => this.next();
         this.updateBtn();
       },
       updateBtn() {
@@ -124,44 +128,80 @@
           ? 'px-2.5 py-1.5 rounded-xl bg-purple-950/90 border border-emerald-400/50 text-xs font-black text-emerald-300 active:scale-95'
           : 'px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-black text-slate-400 active:scale-95';
       },
-      playTrack(mode) {
+      playTrack(mode, forceNext = false) {
         try {
-          if (!this.enabled) { this.lobby.pause(); this.arena.pause(); return; }
+          if (!this.enabled) { this.player.pause(); return; }
+          if (mode === this.mode && !forceNext && !this.player.paused) return;
+          this.mode = mode;
+          let src = '';
           if (mode === 'arena') {
-            if (this.current !== 'arena') {
-              this.lobby.pause();
-              try { this.arena.currentTime = 0; } catch(_){}
-              this.arena.play().catch(() => {});
-              this.current = 'arena';
-            }
+            if (forceNext) this.arenaIdx = (this.arenaIdx + 1) % this.arenaTracks.length;
+            else this.arenaIdx = Math.floor(Math.random() * this.arenaTracks.length);
+            src = this.arenaTracks[this.arenaIdx];
+            this.player.volume = 0.30;
           } else {
-            if (this.current !== 'lobby') {
-              this.arena.pause();
-              this.lobby.play().catch(() => {});
-              this.current = 'lobby';
-            }
+            if (forceNext) this.lobbyIdx = (this.lobbyIdx + 1) % this.lobbyTracks.length;
+            else this.lobbyIdx = Math.floor(Math.random() * this.lobbyTracks.length);
+            src = this.lobbyTracks[this.lobbyIdx];
+            this.player.volume = 0.25;
           }
+          this.player.src = src;
+          this.player.play().catch(() => {});
         } catch(_){}
       },
-      playWelcome(roomId) {
-        if (!this.enabled || this.welcomedRoom === roomId) return;
-        this.welcomedRoom = roomId;
-        this.lobby.volume = 0.08;
-        this.welcome.currentTime = 0;
-        this.welcome.play().catch(() => {});
-        this.welcome.onended = () => { this.lobby.volume = 0.26; };
+      next() {
+        if (!this.enabled) return;
+        this.playTrack(this.mode || (S.view === 'arena' ? 'arena' : 'lobby'), true);
+        toast('⏭️ Próxima música da playlist!', 'info');
+      },
+      playWelcome(roomId, roomName = '', category = '') {
+        try {
+          if (!this.enabled || this.welcomedRoom === roomId) return;
+          this.welcomedRoom = roomId;
+          const prevVol = this.player.volume;
+          this.player.volume = 0.08;
+          const restore = () => { try { this.player.volume = prevVol || 0.25; } catch(_){} };
+
+          // Voz personalizada anunciando o nome e tema EXATO da sala!
+          if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+            const cleanCat = String(category || '').replace('&', 'e').replace('(Todos os Temas)', 'de todos os temas');
+            const cleanName = String(roomName || 'Pay My Quiz').replace(/#\d+/g, '').replace('&', 'e');
+            const phrase = `Bem-vindo à sala ${cleanName}! Tema: ${cleanCat}. Prepare-se: quem sabe mais, ganha mais!`;
+            const utter = new SpeechSynthesisUtterance(phrase);
+            utter.lang = 'pt-BR';
+            utter.rate = 1.08;
+            utter.pitch = 1.05;
+            const voices = window.speechSynthesis.getVoices() || [];
+            const ptVoice = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('pt-br')) || voices.find(v => v.lang && v.lang.toLowerCase().startsWith('pt'));
+            if (ptVoice) utter.voice = ptVoice;
+            utter.onend = restore;
+            utter.onerror = () => {
+              this.welcomeFallback.currentTime = 0;
+              this.welcomeFallback.play().catch(() => {});
+              this.welcomeFallback.onended = restore;
+            };
+            window.speechSynthesis.speak(utter);
+          } else {
+            this.welcomeFallback.currentTime = 0;
+            this.welcomeFallback.play().catch(() => {});
+            this.welcomeFallback.onended = restore;
+          }
+        } catch(_){}
       },
       toggle() {
         this.enabled = !this.enabled;
         try { localStorage.setItem('pmq_music', this.enabled ? 'on' : 'off'); } catch(e){}
         this.updateBtn();
         if (!this.enabled) {
-          this.lobby.pause(); this.arena.pause(); this.welcome.pause();
-          this.current = null;
-          toast('🔇 Música desligada.', 'info');
+          this.player.pause();
+          try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch(_){}
+          this.welcomeFallback.pause();
+          this.mode = null;
+          toast('🔇 Som desligado.', 'info');
         } else {
           this.playTrack(S.view === 'arena' ? 'arena' : 'lobby');
-          toast('🎵 Música ligada!', 'success');
+          toast('🎵 Playlist ligada!', 'success');
         }
       }
     };
@@ -234,7 +274,7 @@
       });
     }
     socket.on('wallet:update', u => { if (u) { S.user = u; updHdr(); } });
-    socket.on('room:state', rs => { S.room = rs; if (rs.status === 'WAITING' || rs.status === 'COUNTDOWN') { S.view = 'waiting'; if (rs.status === 'WAITING') { Music.playTrack('lobby'); Music.playWelcome(rs.roomId); } render(); } });
+    socket.on('room:state', rs => { S.room = rs; if (rs.status === 'WAITING' || rs.status === 'COUNTDOWN') { S.view = 'waiting'; if (rs.status === 'WAITING') { Music.playTrack('lobby'); Music.playWelcome(rs.roomId, rs.name, rs.category); } render(); } });
     socket.on('match:countdown', d => { SFX.ok(); toast(d.message, 'success'); });
     socket.on('match:anticheat_alert', d => { SFX.err(); toast(d.message, d.severity); });
     socket.on('match:board_update', b => { if (S.q) { S.q.board = b; const el = document.getElementById('board'); if (el) el.innerHTML = boardHtml(b); } });
@@ -586,7 +626,7 @@
           const r = await fetch('/api/pix/deposit', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id, coinsAmount: +b.dataset.p }) });
           const d = await r.json(); if (d.user) { S.user = d.user; SFX.ok(); toast('+' + b.dataset.p + ' PC creditados!', 'success'); render(); }
         });
-        const blo = document.getElementById('btn-logout'); if (blo) blo.onclick = () => { try { localStorage.removeItem('pmq_token'); } catch(_){} S.user = null; S.view = 'login'; Music.lobby.pause(); Music.arena.pause(); render(); };
+        const blo = document.getElementById('btn-logout'); if (blo) blo.onclick = () => { try { localStorage.removeItem('pmq_token'); } catch(_){} S.user = null; S.view = 'login'; Music.player.pause(); render(); };
         document.getElementById('wf').onsubmit = async e => {
           e.preventDefault();
           const r = await fetch('/api/pix/withdraw', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id, cpf: wcpf.value, pixKey: wkey.value, amountPC: +wpc.value }) });
@@ -666,6 +706,7 @@
     });
     document.getElementById('nav-home').onclick = () => { if (S.user) { S.view = 'lobby'; render(); } };
     document.getElementById('btn-music').onclick = () => Music.toggle();
+    document.getElementById('btn-next-song').onclick = () => Music.next();
     document.getElementById('btn-daily').onclick = async () => {
       if (!S.user) return;
       const r = await fetch('/api/daily-bonus', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id }) });
