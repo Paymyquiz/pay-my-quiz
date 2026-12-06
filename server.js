@@ -116,7 +116,7 @@ async function initSupabaseDB() {
 }
 
 async function syncUserToDB(u) {
-  if (!pgPool || !u) return;
+  if (!pgPool || !u || u.isGuest) return;
   return pgPool.query(`
     INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily, birth_date)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
@@ -749,7 +749,7 @@ function finishMatch(room) {
 
 // ==================== API REST (AUTENTICAÇÃO REAL + LGPD +18 + CPF) ====================
 function safeUser(u) {
-  return { id: u.id, username: u.username, fullName: u.fullName, email: u.email, cpfMasked: u.cpfMasked, coins_total: u.coins_total, coins_redeemable: u.coins_redeemable, wins: u.wins, matches_played: u.matches_played, xp: u.xp, level: u.level, lastDaily: u.lastDaily };
+  return { id: u.id, username: u.username, isGuest: !!u.isGuest, fullName: u.fullName, email: u.email, cpfMasked: u.cpfMasked, coins_total: u.coins_total, coins_redeemable: u.coins_redeemable, wins: u.wins, matches_played: u.matches_played, xp: u.xp, level: u.level, lastDaily: u.lastDaily };
 }
 
 function checkRateLimit(ip) {
@@ -876,6 +876,22 @@ app.post('/api/reset-password', async (req, res) => {
   }
 });
 
+
+app.post('/api/guest', (req, res) => {
+  const num = Math.floor(1000 + Math.random() * 8999);
+  const u = {
+    id: 'guest-' + crypto.randomUUID(),
+    username: 'Visitante_' + num,
+    isGuest: true,
+    fullName: 'Visitante Gratuito',
+    email: null, cpfHash: null, cpfMasked: 'Modo Free',
+    coins_total: 0, coins_redeemable: 0, wins: 0, matches_played: 0, xp: 0, level: 1, lastDaily: null
+  };
+  usersById.set(u.id, u);
+  seenByUser.set(u.id, new Set());
+  res.json({ user: safeUser(u), ledger: [], categories: CATEGORIES, rooms: lobbySnap() });
+});
+
 app.get('/api/me', async (req, res) => {
   try {
     const token = String(req.headers['x-session-token'] || '');
@@ -904,6 +920,7 @@ app.get('/api/me', async (req, res) => {
 app.post('/api/daily-bonus', (req, res) => {
   const u = usersById.get(req.body?.userId);
   if (!u) return res.status(404).json({ error: 'Usuário não encontrado.' });
+  if (u.isGuest) return res.status(403).json({ error: 'Crie sua conta gratuita (+18) para ganhar PayCoins!' });
   const today = new Date().toISOString().slice(0, 10);
   if (u.lastDaily === today) return res.status(400).json({ error: 'Você já resgatou o bônus diário hoje!' });
   u.lastDaily = today; u.coins_total += 10; u.xp += 30; u.level = 1 + Math.floor(u.xp / 250);
@@ -1076,6 +1093,29 @@ io.on('connection', socket => {
     }
   });
 
+  socket.on('room:play_free_theme', ({ category, userId }, cb) => {
+    const uid = socket.data.userId || userId;
+    if (uid) socket.data.userId = uid;
+    const u = usersById.get(uid);
+    if (!u) return cb && cb({ ok: false, error: 'Sessão inválida.' });
+    const cat = CATEGORIES.includes(category) ? category : CATEGORIES[0];
+    const style = THEME_STYLES[cat] || THEME_STYLES['Conhecimentos Gerais'];
+    const id = 'free-' + crypto.randomBytes(3).toString('hex');
+    const r = {
+      id, isOfficial: false, isFreeFun: true,
+      name: `Modo Free — ${cat}`, category: cat, entryPC: 0, maxPlayers: 10, qCount: 10, timePerQ: 10,
+      featured: false, grad: style.grad, icon: style.icon, creator: u.username,
+      economy: { grossPC: 0, housePC: 0, netPrizePC: 0, prizes: [] },
+      status: 'WAITING',
+      players: [{ userId: u.id, socketId: socket.id, username: u.username, isBot: false, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] }],
+      questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
+    };
+    rooms.set(id, r);
+    socket.join(id); socket.data.roomId = id;
+    io.to(id).emit('room:state', { roomId: id, name: r.name, category: r.category, maxPlayers: r.maxPlayers, qCount: r.qCount, entryPC: 0, economy: r.economy, status: r.status, players: r.players, totalJoined: 1 });
+    if (cb) cb({ ok: true, roomId: id });
+  });
+
   socket.on('room:create', (p, cb) => { if (!socket.data.userId && p?.userId) socket.data.userId = p.userId;
     const u = usersById.get(socket.data.userId);
     const cleanRoomName = String(p?.name || 'Sala Aberta').trim().slice(0, 34);
@@ -1105,6 +1145,7 @@ io.on('connection', socket => {
     if (!r) return cb && cb({ ok: false, error: 'Esta sala já fechou! Escolha outra sala aberta.' });
     if (r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Esta sala já começou! Escolha a nova sala aberta.' });
     if (r.players.some(x => x.userId === u.id)) { socket.join(r.id); return cb && cb({ ok: true }); }
+    if (u.isGuest && r.entryPC > 0) return cb && cb({ ok: false, error: 'Sala com PayCoins! Crie sua conta (+18) para disputar prêmios reais.' });
     if (u.coins_total < r.entryPC) return cb && cb({ ok: false, error: `Você precisa de ${r.entryPC} PC.` });
     if (r.entryPC > 0) {
       const nonRed = u.coins_total - u.coins_redeemable;
@@ -1259,5 +1300,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v3.10 (100% Operacional + IA + Supabase) rodando na porta ${PORT}`));
+  server.listen(PORT, () => console.log(`⚡ Pay My Quiz v4.1 (Modo Free Visitante + Playlist + IA) rodando na porta ${PORT}`));
 });
