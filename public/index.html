@@ -35,6 +35,12 @@
     .noselect { user-select: none; -webkit-user-select: none; }
     ::-webkit-scrollbar { width: 5px; height: 5px; }
     ::-webkit-scrollbar-thumb { background: #4C1D95; border-radius: 999px; }
+      .frame-default { border: 3px solid #34d399; box-shadow: 0 0 12px rgba(52,211,153,.55); }
+    .frame-gold { border: 3px solid #fbbf24; box-shadow: 0 0 16px rgba(251,191,36,.8); }
+    .frame-fire { border: 3px solid #f97316; box-shadow: 0 0 16px rgba(239,68,68,.8); }
+    .frame-cyber { border: 3px solid #e879f9; box-shadow: 0 0 16px rgba(192,38,211,.8); }
+    .frame-diamond { border: 3px solid #38bdf8; box-shadow: 0 0 16px rgba(56,189,248,.85); }
+    .frame-emerald { border: 3px solid #10b981; box-shadow: 0 0 18px rgba(16,185,129,.9), inset 0 0 8px rgba(251,191,36,.5); }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
@@ -213,7 +219,21 @@
     Music.init();
 
     const socket = (typeof io !== 'undefined') ? io() : { on(){}, emit(){} };
-    let waitTickTimer = null;
+    let waitTickTimer = null, joinLock = false;
+    const AVATAR_FRAMES = [
+      { id: 'default', name: '⚡ Neon', cls: 'frame-default' },
+      { id: 'gold', name: '👑 Ouro', cls: 'frame-gold' },
+      { id: 'fire', name: '🔥 Fogo', cls: 'frame-fire' },
+      { id: 'cyber', name: '🤖 Cyber', cls: 'frame-cyber' },
+      { id: 'diamond', name: '💎 Diamante', cls: 'frame-diamond' },
+      { id: 'emerald', name: '🐉 Esmeralda', cls: 'frame-emerald' }
+    ];
+    function avatarHtml(u, sizeCls = 'w-16 h-16 text-2xl') {
+      const f = (AVATAR_FRAMES.find(x => x.id === (u?.frameSkin || 'default')) || AVATAR_FRAMES[0]).cls;
+      const ini = String(u?.username || 'PM').slice(0, 2).toUpperCase();
+      if (u?.avatarUrl) return `<img src="${u.avatarUrl}" alt="Avatar" class="${sizeCls} rounded-2xl object-cover ${f}" />`;
+      return `<div class="${sizeCls} rounded-2xl bg-gradient-to-br from-emerald-400 via-cyan-400 to-indigo-500 flex items-center justify-center text-slate-950 font-black ${f}">${ini}</div>`;
+    }
     const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0, streak:0, chatId:'global', chatName:'Chat Global', chatMsgs:[], chatList:[], authTab:'login' };
 
     function toast(msg, type='info') {
@@ -545,7 +565,17 @@
             </div>
           </div>`;
         document.querySelectorAll('.cbtn').forEach(b => b.onclick = () => { S.cat = b.dataset.c; render(); });
-        document.querySelectorAll('.jbtn').forEach(b => b.onclick = () => socket.emit('room:join', { roomId: b.dataset.j, userId: S.user?.id }, r => { if (r && !r.ok) toast(r.error, 'warning'); }));
+        document.querySelectorAll('.jbtn').forEach(b => b.onclick = () => {
+          if (joinLock) return;
+          joinLock = true;
+          b.disabled = true;
+          socket.emit('room:join', { roomId: b.dataset.j, userId: S.user?.id }, r => {
+            joinLock = false;
+            b.disabled = false;
+            if (r && !r.ok) toast(r.error, 'warning');
+          });
+          setTimeout(() => { joinLock = false; try { b.disabled = false; } catch(_){} }, 2500);
+        });
         document.querySelectorAll('.fbtn').forEach(b => b.onclick = () => socket.emit('room:play_free_theme', { category: b.dataset.freeCat, userId: S.user?.id }, r => { if (r && !r.ok) toast(r.error, 'warning'); }));
       } else if (S.view === 'create') {
         el.innerHTML = `
@@ -604,7 +634,7 @@
               </div>
             `)}
             <p class="text-xs text-purple-200/80">${r.qCount} perguntas • Prêmio atual: <strong class="text-emerald-400">${curPrize} PC</strong> ${curPrize < r.economy.netPrizePC ? `(até ${r.economy.netPrizePC} PC lotada)` : ''}</p>
-            <div class="grid grid-cols-2 gap-2 text-left max-h-48 overflow-y-auto">${r.players.map(p=>`<div class="p-2.5 rounded-xl bg-purple-950/70 border border-emerald-400/30 text-xs font-bold text-emerald-300">● ${p.username}</div>`).join('')}</div>
+            <div class="grid grid-cols-2 gap-2 text-left max-h-48 overflow-y-auto">${r.players.map(p=>`<div class="p-2 rounded-xl bg-purple-950/70 border border-emerald-400/30 text-xs font-bold text-emerald-300 flex items-center gap-2">${avatarHtml(p, 'w-7 h-7 text-[10px]')}<span class="truncate">${p.username}</span></div>`).join('')}</div>
             <div class="flex flex-wrap justify-center gap-2 pt-2">
               <button id="blv" class="px-4 py-2.5 rounded-2xl bg-purple-950 border border-purple-500/40 text-xs font-bold text-purple-200">Sair e Estornar</button>
               ${isCreator && (r.totalJoined || r.players.length) >= 2 ? `<button id="bsnow" class="px-4 py-2.5 rounded-2xl neon-btn text-slate-950 text-xs font-black shadow-lg">🚀 Iniciar Agora</button>` : ''}
@@ -670,18 +700,21 @@
         document.getElementById('bbl').onclick = () => { S.view = 'lobby'; render(); };
       } else if (S.view === 'profile') {
         const u = S.user;
-        const initials = String(u.username || 'PM').slice(0, 2).toUpperCase();
+        const isAdm = !u.isGuest && (String(u.email || '').toLowerCase() === 'ciarobroun@gmail.com' || String(u.username || '').toUpperCase() === 'CIAROBROUN');
         const xpCur = (u.xp || 0) % 500;
         const xpPct = Math.min(100, Math.round((xpCur / 500) * 100));
         el.innerHTML = `
           <div class="max-w-lg mx-auto space-y-4">
             <div class="glass rounded-3xl p-6 border border-purple-400/40 shadow-2xl space-y-5">
               <div class="flex items-center gap-4">
-                <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-400 via-cyan-400 to-indigo-500 flex items-center justify-center text-slate-950 font-black text-2xl shadow-lg">${initials}</div>
+                <div class="relative shrink-0">
+                  <div id="pf-av-wrap">${avatarHtml(u, 'w-16 h-16 text-2xl')}</div>
+                  ${!u.isGuest ? `<label for="pf-photo-in" class="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center text-xs font-black shadow-lg cursor-pointer">📷</label><input id="pf-photo-in" type="file" accept="image/*" class="hidden" />` : ''}
+                </div>
                 <div class="flex-1 min-w-0">
                   <div class="flex items-center gap-2 flex-wrap">
                     <h2 class="text-xl font-black text-white truncate">${u.username}</h2>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${u.isGuest ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-400/40' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'}">${u.isGuest ? '🎮 Visitante Free' : '✅ Conta +18 Verificada'}</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${u.isGuest ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-400/40' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'}">${u.isGuest ? '🎮 Visitante Free' : (isAdm ? '👑 Dono / ADM' : '✅ Conta +18')}</span>
                   </div>
                   <p class="text-xs text-purple-300 truncate mt-0.5">${u.isGuest ? 'Jogando sem cadastro (0 PC)' : (u.fullName || u.username)}</p>
                   <div class="mt-2">
@@ -693,16 +726,16 @@
 
               ${u.isGuest ? `
                 <div class="p-4 rounded-2xl bg-indigo-500/15 border border-indigo-400/40 text-xs text-purple-200 space-y-3">
-                  <p>Você está no <strong>Modo Gratuito</strong>. Crie sua conta grátis (+18) para ganhar <strong>500 PC de boas-vindas</strong> e disputar prêmios reais!</p>
+                  <p>Você está no <strong>Modo Gratuito</strong>. Crie sua conta grátis (+18) para ganhar <strong>500 PC</strong>, colocar foto, escolher molduras e disputar prêmios reais!</p>
                   <button id="pf-reg" class="w-full py-3 rounded-2xl neon-btn text-slate-950 font-black text-sm">✨ CRIAR MINHA CONTA (+18)</button>
                 </div>
               ` : `
                 <div class="grid grid-cols-2 gap-3 text-center">
-                  <div class="p-3.5 rounded-2xl bg-[#0A051A] border border-amber-400/30">
+                  <div class="p-3 rounded-2xl bg-[#0A051A] border border-amber-400/30">
                     <div class="text-[10px] font-bold text-purple-300 uppercase">Saldo Total</div>
                     <div class="text-xl font-black text-amber-300 mt-0.5">${u.coins_total || 0} PC</div>
                   </div>
-                  <div class="p-3.5 rounded-2xl bg-[#0A051A] border border-emerald-400/30">
+                  <div class="p-3 rounded-2xl bg-[#0A051A] border border-emerald-400/30">
                     <div class="text-[10px] font-bold text-purple-300 uppercase">Sacável (Pix)</div>
                     <div class="text-xl font-black text-emerald-400 mt-0.5">${u.coins_redeemable || 0} PC</div>
                   </div>
@@ -716,34 +749,59 @@
                   </div>
                 </div>
 
-                <div class="space-y-2 text-xs bg-[#0A051A] p-4 rounded-2xl border border-purple-500/25">
-                  <div class="flex justify-between gap-2"><span class="text-purple-400">E-mail</span><strong class="text-white truncate">${u.email || '—'}</strong></div>
-                  <div class="flex justify-between gap-2"><span class="text-purple-400">CPF</span><strong class="text-white">${u.cpfMasked || 'Verificado'}</strong></div>
-                  <div class="flex justify-between gap-2"><span class="text-purple-400">Usuário</span><strong class="text-emerald-300">@${u.username}</strong></div>
+                <!-- Skins de Molduras -->
+                <div class="bg-[#0A051A] p-4 rounded-2xl border border-purple-500/30 space-y-2.5">
+                  <div class="text-xs font-black text-amber-300">✨ Moldura / Skin do Avatar</div>
+                  <div class="grid grid-cols-3 gap-2">
+                    ${AVATAR_FRAMES.map(fr => `
+                      <button type="button" data-fr="${fr.id}" class="frbtn py-2 px-2 rounded-xl text-[11px] font-black border ${(u.frameSkin || 'default') === fr.id ? 'bg-emerald-500/25 border-emerald-400 text-white' : 'bg-purple-950/70 border-purple-500/30 text-purple-200'}">${fr.name}</button>
+                    `).join('')}
+                  </div>
                 </div>
+
+                <!-- Editar Dados da Conta -->
+                <form id="pf-edit-form" class="bg-[#0A051A] p-4 rounded-2xl border border-purple-500/30 space-y-2.5 text-xs">
+                  <div class="font-black text-cyan-300">✏️ Editar Meus Dados</div>
+                  <div><label class="text-[10px] text-purple-300 font-bold block mb-1">Apelido (como aparece nas salas)</label>
+                    <input id="pe-user" value="${u.username || ''}" maxlength="20" required class="w-full px-3 py-2.5 rounded-xl bg-[#13092D] border border-purple-500/40 text-white font-bold" /></div>
+                  <div><label class="text-[10px] text-purple-300 font-bold block mb-1">Nome Completo</label>
+                    <input id="pe-name" value="${u.fullName || ''}" maxlength="60" class="w-full px-3 py-2.5 rounded-xl bg-[#13092D] border border-purple-500/40 text-white font-semibold" /></div>
+                  <div><label class="text-[10px] text-purple-300 font-bold block mb-1">E-mail</label>
+                    <input id="pe-email" type="email" value="${u.email || ''}" maxlength="80" required class="w-full px-3 py-2.5 rounded-xl bg-[#13092D] border border-purple-500/40 text-white font-semibold" /></div>
+                  <div class="flex justify-between text-[10px] text-purple-400 pt-1"><span>CPF cadastrado:</span><strong>${u.cpfMasked || 'Verificado'}</strong></div>
+                  <button type="submit" id="pe-save" class="w-full py-2.5 rounded-xl neon-btn text-slate-950 font-black text-xs mt-1">💾 SALVAR ALTERAÇÕES</button>
+                </form>
               `}
+
+              ${isAdm ? `
+              <div id="pf-bank" class="p-4 rounded-2xl bg-[#0A051A] border border-amber-400/50 text-xs space-y-3">
+                <div class="flex items-center justify-between">
+                  <span class="font-black text-amber-300">👑 Painel ADM Exclusivo</span>
+                  <span id="pf-bank-cnt" class="font-black text-emerald-400">Carregando...</span>
+                </div>
+                <div id="pf-bank-st" class="text-[11px] text-purple-300/80">Verificando IA Gemini...</div>
+                <button id="pf-gen-ai" class="w-full py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 font-black text-[11px] active:scale-95">⚡ Testar IA (+15 Perguntas)</button>
+                <div class="pt-2 border-t border-purple-500/30 space-y-2">
+                  <label class="text-[11px] font-black text-emerald-300 block">💰 Definir Meu Saldo PC Livre (Só ADM)</label>
+                  <div class="flex gap-2">
+                    <input id="adm-pc-val" type="number" min="0" max="100000000" value="${u.coins_total || 0}" placeholder="Ex: 50000" class="flex-1 px-3 py-2 rounded-xl bg-[#13092D] border border-amber-400/40 text-amber-300 font-black text-sm" />
+                    <button id="adm-pc-btn" class="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-emerald-400 text-slate-950 font-black text-xs active:scale-95">Aplicar</button>
+                  </div>
+                </div>
+              </div>
+              ` : ''}
 
               <div class="grid grid-cols-2 gap-2 text-xs">
                 <button id="pf-wallet" class="py-3 rounded-2xl bg-purple-950/90 border border-amber-400/40 font-black text-amber-300 active:scale-95">💰 Carteira / Pix</button>
                 <button id="pf-share" class="py-3 rounded-2xl bg-purple-950/90 border border-cyan-400/40 font-black text-cyan-300 active:scale-95">📲 Copiar Link</button>
               </div>
 
-              ${(!u.isGuest && (String(u.email || '').toLowerCase() === 'ciarobroun@gmail.com' || String(u.username || '').toUpperCase() === 'CIAROBROUN')) ? `
-              <div id="pf-bank" class="p-3.5 rounded-2xl bg-[#0A051A] border border-amber-400/40 text-xs space-y-2">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-amber-300">👑 Painel ADM — Banco IA</span>
-                  <span id="pf-bank-cnt" class="font-black text-emerald-400">Carregando...</span>
-                </div>
-                <div id="pf-bank-st" class="text-[11px] text-purple-300/80">Verificando IA Gemini...</div>
-                <button id="pf-gen-ai" class="w-full py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 font-black text-[11px] active:scale-95">⚡ Testar IA (+15 Perguntas)</button>
-              </div>
-              ` : ''}
-
               <button id="pf-logout" class="w-full py-3.5 rounded-2xl bg-rose-600/90 hover:bg-rose-500 text-white font-black text-sm shadow-lg active:scale-95 transition-transform">
                 🚪 SAIR DA CONTA (DESLOGAR)
               </button>
             </div>
           </div>`;
+
         if (document.getElementById('pf-reg')) document.getElementById('pf-reg').onclick = () => { doLogout('register'); };
         document.getElementById('pf-wallet').onclick = () => { S.view = 'wallet'; loadWallet(); };
         document.getElementById('pf-share').onclick = async () => {
@@ -752,6 +810,59 @@
           catch { toast('Link do app: ' + shareUrl, 'info'); }
         };
         document.getElementById('pf-logout').onclick = () => doLogout('login');
+
+        // Helper para salvar perfil no servidor
+        const saveProfilePatch = async (patch) => {
+          const tok = localStorage.getItem('pmq_token') || '';
+          const res = await fetch('/api/profile/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-session-token': tok },
+            body: JSON.stringify(patch)
+          }).then(x => x.json());
+          if (!res.ok) { toast(res.error || 'Erro ao salvar perfil.', 'danger'); return false; }
+          S.user = res.user; updHdr(); render();
+          toast('Perfil atualizado com sucesso!', 'success');
+          return true;
+        };
+
+        // Upload + redimensionamento automático da foto para 128x128 (leve e rápido!)
+        const phi = document.getElementById('pf-photo-in');
+        if (phi) phi.onchange = (ev) => {
+          const file = ev.target.files && ev.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const cv = document.createElement('canvas');
+              cv.width = 128; cv.height = 128;
+              const ctx = cv.getContext('2d');
+              const side = Math.min(img.width, img.height);
+              const sx = (img.width - side) / 2, sy = (img.height - side) / 2;
+              ctx.drawImage(img, sx, sy, side, side, 0, 0, 128, 128);
+              const dataUrl = cv.toDataURL('image/jpeg', 0.82);
+              saveProfilePatch({ avatarUrl: dataUrl });
+            };
+            img.src = reader.result;
+          };
+          reader.readAsDataURL(file);
+        };
+
+        // Troca instantânea de moldura/skin
+        document.querySelectorAll('.frbtn').forEach(b => b.onclick = () => saveProfilePatch({ frameSkin: b.dataset.fr }));
+
+        // Salvar apelido / nome / email
+        const pef = document.getElementById('pf-edit-form');
+        if (pef) pef.onsubmit = (e) => {
+          e.preventDefault();
+          saveProfilePatch({
+            username: document.getElementById('pe-user').value,
+            fullName: document.getElementById('pe-name').value,
+            email: document.getElementById('pe-email').value
+          });
+        };
+
+        // Painel ADM (Banco IA + Saldo Livre)
         const loadBankSt = async () => {
           if (!document.getElementById('pf-bank')) return;
           try {
@@ -769,12 +880,26 @@
         if (bga) bga.onclick = async () => {
           bga.textContent = '⏳ Gerando +15 perguntas inéditas...'; bga.disabled = true;
           try {
-            const tok = localStorage.getItem('pmq_token') || ''; const res = await fetch('/api/bank-generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-session-token': tok }, body: JSON.stringify({}) }).then(x => x.json());
+            const tok = localStorage.getItem('pmq_token') || '';
+            const res = await fetch('/api/bank-generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-session-token': tok }, body: JSON.stringify({}) }).then(x => x.json());
             if (res.ok) toast(`+${res.added} perguntas inéditas salvas no Supabase! Total: ${res.totalQuestions}`, 'success');
             else toast('IA Gemini: ' + (res.lastAIStatus?.msg || res.error || 'tente novamente'), 'warning');
           } catch (_) { toast('Erro ao chamar IA.', 'danger'); }
-          bga.textContent = '⚡ Gerar +15 Perguntas Inéditas Agora'; bga.disabled = false;
+          bga.textContent = '⚡ Testar IA (+15 Perguntas)'; bga.disabled = false;
           loadBankSt();
+        };
+        const apb = document.getElementById('adm-pc-btn');
+        if (apb) apb.onclick = async () => {
+          const val = Number(document.getElementById('adm-pc-val').value);
+          if (isNaN(val) || val < 0) return toast('Digite um valor válido.', 'warning');
+          const tok = localStorage.getItem('pmq_token') || '';
+          const res = await fetch('/api/admin/set-coins', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-session-token': tok },
+            body: JSON.stringify({ amount: val })
+          }).then(x => x.json());
+          if (res.ok) { S.user = res.user; updHdr(); render(); SFX.win(); toast(`Saldo ADM atualizado para ${res.user.coins_total} PC!`, 'success'); }
+          else toast(res.error || 'Erro no ajuste ADM.', 'danger');
         };
       } else if (S.view === 'wallet' && S.user.isGuest) {
         el.innerHTML = `<div class="max-w-md mx-auto glass rounded-3xl p-7 text-center space-y-4 border border-amber-400/40">
