@@ -41,6 +41,10 @@
     .frame-cyber { border: 4px solid #e879f9; box-shadow: 0 0 16px rgba(192,38,211,.8); }
     .frame-diamond { border: 4px solid #38bdf8; box-shadow: 0 0 16px rgba(56,189,248,.85); }
     .frame-emerald { border: 4px solid #10b981; box-shadow: 0 0 18px rgba(16,185,129,.9), inset 0 0 8px rgba(251,191,36,.5); }
+    @keyframes confettiFall { 0% { transform: translateY(-10vh) rotate(0deg); opacity: 1; } 100% { transform: translateY(105vh) rotate(720deg); opacity: 0; } }
+    .confetti-piece { position: fixed; top: -20px; width: 10px; height: 14px; border-radius: 3px; z-index: 70; pointer-events: none; animation: confettiFall 2.6s ease-in forwards; }
+    @keyframes comboPop { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+    .combo-pop { animation: comboPop 0.9s ease-in-out infinite; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
@@ -73,7 +77,7 @@
     </div>
   </header>
 
-  <main id="app" class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-5 py-5">
+  <main id="app" class="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-5 pt-4 pb-28">
     <div class="max-w-md mx-auto py-12"><div class="glass rounded-3xl p-7 text-center space-y-3">
       <img src="/icon-512.jpg" alt="Logo" class="w-24 h-24 mx-auto rounded-2xl gold-glow float-anim" />
       <h1 class="text-2xl font-black">Pay My Quiz</h1>
@@ -319,7 +323,7 @@
         window.closePlayerModal();
       }
     };
-    const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0, streak:0, chatId:'global', chatName:'Chat Global', chatMsgs:[], chatList:[], authTab:'login' };
+    const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', qf:'all', onlineCount: 1, rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0, streak:0, chatId:'global', chatName:'Chat Global', chatMsgs:[], chatList:[], authTab:'login' };
 
     function toast(msg, type='info') {
       const box = document.getElementById('toasts');
@@ -350,6 +354,20 @@
 
     socket.on('connect', () => { if (S.user) socket.emit('auth', { userId: S.user.id }); });
     socket.on('lobby:update', r => { S.rooms = r; if (S.view === 'lobby') render(); });
+    socket.on('online:count', c => { S.onlineCount = Math.max(1, Number(c) || 1); const oc = document.getElementById('hdr-online'); if (oc) oc.textContent = S.onlineCount + ' online agora'; });
+    function fireConfetti() {
+      const colors = ['#fbbf24','#34d399','#38bdf8','#f472b6','#a78bfa','#fb7185'];
+      for (let i = 0; i < 42; i++) {
+        const d = document.createElement('div');
+        d.className = 'confetti-piece';
+        d.style.left = Math.random() * 100 + 'vw';
+        d.style.background = colors[i % colors.length];
+        d.style.animationDelay = (Math.random() * 0.6) + 's';
+        d.style.animationDuration = (2 + Math.random() * 1.4) + 's';
+        document.body.appendChild(d);
+        setTimeout(() => d.remove(), 3800);
+      }
+    }
     socket.on('chat:channels_update', list => { S.chatList = list; if (S.view === 'chat') render(); });
     socket.on('chat:message', ({ channelId, msg }) => {
       if (channelId === S.chatId) {
@@ -573,82 +591,128 @@
           toast('Regras: Competição 100% habilidade (+18), CPF único obrigatório, saque Pix apenas para titular e dados protegidos conforme LGPD (Lei 13.709/2018).', 'info');
         };
       } else if (S.view === 'lobby') {
-        const list = S.cat === 'Todas' ? S.rooms : S.rooms.filter(r => r.category === S.cat);
+        const dailyRoom = S.rooms.find(r => r.isDailyArena);
+        let list = S.cat === 'Todas' ? S.rooms : S.rooms.filter(r => r.category === S.cat);
+        if (S.qf === 'featured') list = list.filter(r => r.featured);
+        else if (S.qf === 'free') list = list.filter(r => r.entryPC === 0);
+        else if (S.qf === '10pc') list = list.filter(r => r.entryPC === 10);
+        else if (S.qf === 'vip') list = list.filter(r => r.entryPC >= 20);
+        const QF_TABS = [
+          { id:'all', label:'🔥 Todas' },
+          { id:'featured', label:'⭐ Destaque' },
+          { id:'free', label:'🆓 Grátis' },
+          { id:'10pc', label:'💰 10 PC' },
+          { id:'vip', label:'👑 VIP 20–50 PC' }
+        ];
         el.innerHTML = `
-          <div class="space-y-5">
-            <!-- Hero Banner -->
-            <div class="relative overflow-hidden rounded-3xl bg-gradient-to-r from-fuchsia-700 via-purple-700 to-emerald-600 p-5 sm:p-6 shadow-2xl border border-white/15">
-              <div class="flex items-center justify-between gap-4">
-                <div class="space-y-1.5">
-                  <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/30 text-[11px] font-black text-amber-300">
-                    <span class="w-2 h-2 rounded-full bg-emerald-400 pulse-live"></span> ${S.rooms.length} SALAS ABERTAS AGORA
+          <div class="space-y-4">
+            <!-- Live Hero Card: ARENA DO DIA (2x XP) -->
+            ${dailyRoom ? `
+            <div class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-amber-500/25 via-fuchsia-700/80 to-indigo-900 p-5 shadow-2xl border-2 border-amber-400/70 gold-glow">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="space-y-2">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/45 text-[10px] font-black text-emerald-300 border border-emerald-400/40">
+                      <span class="w-2 h-2 rounded-full bg-emerald-400 pulse-live"></span> <span id="hdr-online">${S.onlineCount || 1} online agora</span>
+                    </span>
+                    <span class="px-2.5 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[10px] font-black">🌟 ARENA DO DIA • 2× XP</span>
                   </div>
-                  <h2 class="text-xl sm:text-2xl font-black text-white leading-tight">Quem sabe mais, ganha mais.</h2>
-                  <p class="text-xs text-white/90">Escolha uma arena de 10 a 100 jogadores (10–15 perguntas) ou crie sua própria sala!</p>
+                  <div class="flex items-center gap-3">
+                    <span class="w-12 h-12 rounded-2xl bg-black/35 border border-amber-300/50 flex items-center justify-center text-3xl shrink-0">${dailyRoom.icon}</span>
+                    <div>
+                      <div class="text-[10px] font-black uppercase tracking-wider text-amber-200">Tema Surpresa de Hoje</div>
+                      <h2 class="text-xl sm:text-2xl font-black text-white leading-tight">${dailyRoom.category}</h2>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-3 text-xs font-bold text-white/90 flex-wrap">
+                    <span>👥 ${dailyRoom.currentPlayers}/${dailyRoom.maxPlayers} (Mín. ${dailyRoom.minPlayers || 15})</span>
+                    <span>•</span>
+                    <span class="text-amber-300">Entrada: ${dailyRoom.entryPC} PC</span>
+                    <span>•</span>
+                    <span class="text-emerald-300">🏆 Até ${dailyRoom.economy.netPrizePC} PC</span>
+                  </div>
                 </div>
-                <img src="/icon-512.jpg" class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border-2 border-amber-300/70 shadow-xl shrink-0 hidden sm:block" />
+                <div class="sm:w-56 shrink-0 space-y-1.5">
+                  <div class="text-[11px] font-black text-center py-1 px-2.5 rounded-xl ${dailyRoom.isOpenNow ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50' : 'bg-black/40 text-amber-300 border border-amber-400/40'}">${dailyRoom.scheduleLabel || '🟢 ABERTA AGORA'}</div>
+                  ${S.user.isGuest ? `
+                    <button data-free-cat="${dailyRoom.category}" class="fbtn w-full py-3 rounded-2xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 text-white font-black text-xs active:scale-95">🎮 TESTAR TEMA GRÁTIS</button>
+                  ` : `
+                    <button data-j="${dailyRoom.id}" class="jbtn w-full py-3 rounded-2xl ${dailyRoom.isOpenNow ? 'neon-btn text-slate-950' : 'bg-purple-950/90 border border-amber-400/40 text-amber-300'} font-black text-xs active:scale-95 transition-transform">
+                      ${dailyRoom.isOpenNow ? `⚡ ENTRAR NA ARENA DO DIA` : `🔒 ABRE ÀS 11h / 18h`}
+                    </button>
+                  `}
+                </div>
               </div>
             </div>
+            ` : ''}
 
-            <!-- Theme Filter Chips -->
-            <div class="flex gap-2 overflow-x-auto pb-1.5">
-              ${['Todas', ...S.categories].map(c => `
-                <button data-c="${c}" class="cbtn shrink-0 px-3.5 py-2 rounded-2xl text-xs font-extrabold transition-all border ${S.cat===c ? 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 border-white/30 shadow-lg' : 'bg-purple-950/70 text-purple-200 border-purple-500/30'}">${c}</button>
+            <!-- Quick Filter Bar (Valor / Tipo) -->
+            <div class="flex gap-1.5 overflow-x-auto pb-0.5">
+              ${QF_TABS.map(t => `
+                <button data-qf="${t.id}" class="qfbtn shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-black border transition-all ${S.qf===t.id ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-md' : 'bg-purple-950/80 text-purple-200 border-purple-500/30'}">${t.label}</button>
               `).join('')}
             </div>
 
-            <!-- Vibrant Play Store Room Cards -->
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <!-- Theme Filter Chips -->
+            <div class="flex gap-2 overflow-x-auto pb-1">
+              ${['Todas', ...S.categories].map(c => `
+                <button data-c="${c}" class="cbtn shrink-0 px-3 py-1.5 rounded-xl text-[11px] font-extrabold transition-all border ${S.cat===c ? 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 border-white/30 shadow-md' : 'bg-purple-950/70 text-purple-200 border-purple-500/30'}">${c}</button>
+              `).join('')}
+            </div>
+
+            <!-- Compact 2-Column Play Store Room Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               ${list.map(r => {
                 const pct = Math.min(100, Math.round((r.currentPlayers / r.maxPlayers) * 100));
                 return `
-                  <article class="glass rounded-3xl overflow-hidden flex flex-col justify-between shadow-xl border ${r.featured ? 'border-amber-400/70 gold-glow' : 'border-purple-500/25'}">
-                    <div class="bg-gradient-to-r ${r.grad} p-4 flex items-center justify-between">
-                      <div class="flex items-center gap-2.5">
-                        <span class="w-11 h-11 rounded-2xl bg-black/25 backdrop-blur flex items-center justify-center text-2xl">${r.icon}</span>
-                        <div>
-                          <div class="text-[10px] font-black uppercase tracking-wider text-white/85">${r.category}</div>
-                          <h3 class="font-black text-white text-sm sm:text-base leading-tight">${r.name}</h3>
+                  <article class="glass rounded-2xl overflow-hidden flex flex-col justify-between shadow-xl border ${r.isDailyArena ? 'border-amber-300 gold-glow' : r.featured ? 'border-amber-400/60' : 'border-purple-500/25'}">
+                    <div class="bg-gradient-to-r ${r.grad} px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        <span class="w-9 h-9 rounded-xl bg-black/25 backdrop-blur flex items-center justify-center text-xl shrink-0">${r.icon}</span>
+                        <div class="min-w-0">
+                          <div class="text-[9px] font-black uppercase tracking-wider text-white/85 truncate">${r.category}</div>
+                          <h3 class="font-black text-white text-sm leading-tight truncate">${r.name}</h3>
                         </div>
                       </div>
-                      ${r.featured ? '<span class="px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[10px] font-black">🔥 TOP</span>' : ''}
+                      ${r.isDailyArena ? '<span class="px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[9px] font-black shrink-0">2× XP</span>' : r.featured ? '<span class="px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[9px] font-black shrink-0">🔥 TOP</span>' : ''}
                     </div>
-                    <div class="p-4 space-y-3.5 flex-1 flex flex-col justify-between">
-                      <div class="space-y-1.5">
-                        <div class="flex justify-between text-xs font-bold">
-                          <span class="text-emerald-300">👥 ${r.currentPlayers} / ${r.maxPlayers} jogadores</span>
-                          <span class="text-purple-300">❓ ${r.qCount} perg. • ${r.timePerQ}s</span>
+                    <div class="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
+                      <div class="space-y-1">
+                        <div class="flex justify-between text-[11px] font-bold">
+                          <span class="text-emerald-300">👥 ${r.currentPlayers}/${r.maxPlayers} <span class="text-[10px] text-purple-300">(mín. ${r.minPlayers || 4})</span></span>
+                          <span class="text-purple-300">❓ ${r.qCount}p • ${r.timePerQ}s+</span>
                         </div>
-                        <div class="w-full h-2 bg-purple-950 rounded-full overflow-hidden border border-purple-500/20">
+                        <div class="w-full h-1.5 bg-purple-950 rounded-full overflow-hidden">
                           <div class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all" style="width:${Math.max(4, pct)}%"></div>
                         </div>
                       </div>
 
-                      <div class="grid grid-cols-2 gap-2 bg-[#0A051A] p-3 rounded-2xl border border-purple-500/20 text-xs">
-                        <div><span class="text-[10px] text-purple-300 block font-bold">ENTRADA</span><strong class="text-amber-300 text-sm">${r.entryPC===0 ? 'GRÁTIS' : r.entryPC + ' PC'}</strong></div>
-                        <div class="text-right"><span class="text-[10px] text-purple-300 block font-bold">PRÊMIO TOTAL</span><strong class="text-emerald-400 text-sm">🏆 ${r.economy.netPrizePC} PC</strong></div>
+                      <div class="flex items-center justify-between bg-[#0A051A] px-3 py-2 rounded-xl border border-purple-500/20 text-xs">
+                        <div><span class="text-[9px] text-purple-300 block font-bold">ENTRADA</span><strong class="text-amber-300">${r.entryPC===0 ? 'GRÁTIS' : r.entryPC + ' PC'}</strong></div>
+                        <div class="text-right"><span class="text-[9px] text-purple-300 block font-bold">PRÊMIO</span><strong class="text-emerald-400">🏆 ${r.economy.netPrizePC} PC</strong></div>
                       </div>
 
-                      ${r.scheduleLabel ? `<div class="text-[11px] font-black text-center py-1.5 px-2.5 rounded-xl ${r.isOpenNow ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-amber-500/15 text-amber-300 border border-amber-400/35'}">${r.scheduleLabel}</div>` : (r.isOfficial ? `<div class="text-[10px] text-purple-300/80 text-center font-semibold">Mín. ${r.minPlayers || 4} jog. p/ iniciar • ou lotar ${r.maxPlayers}</div>` : `<div class="text-[10px] text-cyan-300/90 text-center font-semibold">👥 Sala criada por amigos • Sem limite de tempo</div>`)}
+                      ${r.scheduleLabel ? `<div class="text-[10px] font-black text-center py-1 px-2 rounded-lg ${r.isOpenNow ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-amber-500/15 text-amber-300 border border-amber-400/35'}">${r.scheduleLabel}</div>` : ''}
 
                       ${S.user.isGuest ? `
-                        <button data-free-cat="${r.category}" class="fbtn w-full py-3 rounded-2xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 text-white font-black text-sm active:scale-95 transition-transform">
+                        <button data-free-cat="${r.category}" class="fbtn w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 text-white font-black text-xs active:scale-95">
                           🎮 JOGAR GRÁTIS (0 PC)
                         </button>
                       ` : (!r.isOpenNow ? `
-                        <button data-j="${r.id}" class="jbtn w-full py-3 rounded-2xl bg-purple-950/90 border border-amber-400/30 text-amber-300 font-black text-xs">
+                        <button data-j="${r.id}" class="jbtn w-full py-2.5 rounded-xl bg-purple-950/90 border border-amber-400/30 text-amber-300 font-black text-[11px]">
                           ${r.scheduleLabel || '🔒 FORA DO HORÁRIO'}
                         </button>
                       ` : `
-                        <button data-j="${r.id}" class="jbtn w-full py-3 rounded-2xl neon-btn text-slate-950 font-black text-sm active:scale-95 transition-transform">
-                          ENTRAR NA SALA (${r.currentPlayers}/${r.maxPlayers})
+                        <button data-j="${r.id}" class="jbtn w-full py-2.5 rounded-xl neon-btn text-slate-950 font-black text-xs active:scale-95 transition-transform">
+                          ENTRAR (${r.currentPlayers}/${r.maxPlayers})
                         </button>
                       `)}
                     </div>
                   </article>`;
-              }).join('')}
+              }).join('') || '<div class="col-span-full text-center py-8 text-xs text-purple-300 font-bold">Nenhuma sala encontrada nesse filtro. Toque em "🔥 Todas" para ver todas as arenas!</div>'}
             </div>
           </div>`;
+        document.querySelectorAll('.qfbtn').forEach(b => b.onclick = () => { S.qf = b.dataset.qf; render(); });
         document.querySelectorAll('.cbtn').forEach(b => b.onclick = () => { S.cat = b.dataset.c; render(); });
         document.querySelectorAll('.jbtn').forEach(b => b.onclick = () => {
           if (joinLock) return;
@@ -766,10 +830,24 @@
         el.innerHTML = `
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
             <div class="lg:col-span-8 space-y-3">
+              <!-- Corrida ao Vivo: Top 3 Líderes -->
+              ${(q.board && q.board.top10 && q.board.top10.length) ? `
+              <div class="grid grid-cols-3 gap-2">
+                ${q.board.top10.slice(0, 3).map((lp, idx) => `
+                  <div class="glass rounded-2xl px-2.5 py-2 flex items-center gap-2 border ${idx===0 ? 'border-amber-400/60 bg-amber-500/10' : 'border-purple-500/25'}">
+                    ${avatarHtml(lp, 'w-8 h-8 text-[10px] shrink-0')}
+                    <div class="min-w-0 flex-1">
+                      <div class="text-[10px] font-black text-white truncate">${idx===0?'🥇':idx===1?'🥈':'🥉'} ${lp.username}</div>
+                      <div class="text-[10px] font-bold text-emerald-300">${lp.score} pts</div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+              ` : ''}
               <div class="glass rounded-2xl p-3.5 flex justify-between items-center text-xs font-black">
                 <span class="text-cyan-300">❓ ${q.index+1}/${q.total} • ${q.category}</span>
                 <div class="flex items-center gap-2">
-                  ${S.streak >= 2 ? `<span class="px-2 py-0.5 rounded-full bg-orange-500 text-white">🔥 ${S.streak}x COMBO</span>` : ''}
+                  ${S.streak >= 2 ? `<span class="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-orange-500 to-rose-500 text-white combo-pop shadow-lg">🔥 ${S.streak}x COMBO</span>` : ''}
                   <span id="ttxt" class="font-mono text-sm text-emerald-400">${(S.ms/1000).toFixed(1)}s</span>
                 </div>
               </div>
@@ -793,15 +871,59 @@
         document.querySelectorAll('.obtn').forEach(b => b.onclick = () => { S.ans = +b.dataset.o; socket.emit('match:answer', { roomId: S.q.roomId, selectedIndex: S.ans, userId: S.user?.id }); render(); });
       } else if (S.view === 'podium') {
         const d = S.pod;
+        const p1 = d.ranking[0], p2 = d.ranking[1], p3 = d.ranking[2];
         el.innerHTML = `
-          <div class="max-w-3xl mx-auto glass rounded-3xl p-6 text-center space-y-5 border border-amber-400/50 gold-glow">
-            <div class="text-xs font-black uppercase text-emerald-400">Fim da Arena • ${d.roomName} (${d.totalPlayers} jog.)</div>
+          <div class="max-w-3xl mx-auto glass rounded-3xl p-5 sm:p-6 text-center space-y-5 border border-amber-400/50 gold-glow">
+            <div class="text-xs font-black uppercase text-emerald-400">🏁 Fim da Arena • ${d.roomName} (${d.totalPlayers} jog.)</div>
             <h2 class="text-2xl sm:text-3xl font-black">${d.disqualified ? 'Prêmio Retido (Anti-Cola)' : d.wonPC > 0 ? `🎉 ${d.myPos}º Lugar! +${d.wonPC} PayCoins!` : `Você terminou em ${d.myPos}º Lugar`}</h2>
-            <div class="text-left space-y-1.5 max-h-60 overflow-y-auto">${d.ranking.map(r=>`<div class="flex justify-between p-2.5 rounded-xl bg-purple-950/70 text-xs sm:text-sm"><span><strong class="text-amber-300 mr-2">#${r.pos}</strong>${r.username}</span><span><strong>${r.score} pts</strong> <span class="text-emerald-400 font-black ml-2">${r.wonPC>0?'+'+r.wonPC+' PC':''}</span></span></div>`).join('')}</div>
+
+            <!-- Pódio Olímpico 3D (2º | 1º | 3º) -->
+            ${p1 ? `
+            <div class="grid grid-cols-3 items-end gap-2 pt-4 pb-2 max-w-md mx-auto">
+              <!-- 2º Lugar -->
+              <div class="flex flex-col items-center gap-1.5">
+                ${p2 ? `
+                  <button type="button" onclick="openPlayerModal('${p2.userId}','${String(p2.username||'').replace(/'/g,'')}')" class="active:scale-95">${avatarHtml(p2, 'w-14 h-14 text-base')}</button>
+                  <div class="text-[11px] font-black text-white truncate max-w-full">${p2.username}</div>
+                  <div class="w-full h-20 rounded-t-2xl bg-gradient-to-b from-slate-300/30 to-purple-950/90 border border-slate-300/50 flex flex-col items-center justify-center p-1">
+                    <span class="text-lg">🥈</span>
+                    <span class="text-[10px] font-black text-slate-200">${p2.score} pts</span>
+                    ${p2.wonPC > 0 ? `<span class="text-[10px] font-black text-emerald-400">+${p2.wonPC} PC</span>` : ''}
+                  </div>
+                ` : '<div class="h-16"></div>'}
+              </div>
+              <!-- 1º Lugar (Campeão!) -->
+              <div class="flex flex-col items-center gap-1.5">
+                <span class="text-2xl -mb-2">👑</span>
+                <button type="button" onclick="openPlayerModal('${p1.userId}','${String(p1.username||'').replace(/'/g,'')}')" class="active:scale-95">${avatarHtml(p1, 'w-20 h-20 text-2xl')}</button>
+                <div class="text-xs font-black text-amber-300 truncate max-w-full">${p1.username}</div>
+                <div class="w-full h-28 rounded-t-2xl bg-gradient-to-b from-amber-400/40 to-amber-950/90 border-2 border-amber-400 flex flex-col items-center justify-center p-1 shadow-xl">
+                  <span class="text-2xl">🥇</span>
+                  <span class="text-xs font-black text-white">${p1.score} pts</span>
+                  ${p1.wonPC > 0 ? `<span class="text-xs font-black text-emerald-300">+${p1.wonPC} PC</span>` : ''}
+                </div>
+              </div>
+              <!-- 3º Lugar -->
+              <div class="flex flex-col items-center gap-1.5">
+                ${p3 ? `
+                  <button type="button" onclick="openPlayerModal('${p3.userId}','${String(p3.username||'').replace(/'/g,'')}')" class="active:scale-95">${avatarHtml(p3, 'w-14 h-14 text-base')}</button>
+                  <div class="text-[11px] font-black text-white truncate max-w-full">${p3.username}</div>
+                  <div class="w-full h-16 rounded-t-2xl bg-gradient-to-b from-orange-400/30 to-purple-950/90 border border-orange-400/50 flex flex-col items-center justify-center p-1">
+                    <span class="text-lg">🥉</span>
+                    <span class="text-[10px] font-black text-orange-200">${p3.score} pts</span>
+                    ${p3.wonPC > 0 ? `<span class="text-[10px] font-black text-emerald-400">+${p3.wonPC} PC</span>` : ''}
+                  </div>
+                ` : '<div class="h-12"></div>'}
+              </div>
+            </div>
+            ` : ''}
+
+            <div class="text-left space-y-1.5 max-h-52 overflow-y-auto">${d.ranking.map(r=>`<button type="button" onclick="openPlayerModal('${r.userId}','${String(r.username||'').replace(/'/g,'')}')" class="w-full flex justify-between items-center p-2.5 rounded-xl bg-purple-950/70 text-xs sm:text-sm"><span class="flex items-center gap-2"><strong class="text-amber-300">#${r.pos}</strong>${avatarHtml(r, 'w-7 h-7 text-[10px]')}<span class="font-bold text-white">${r.username}</span></span><span><strong>${r.score} pts</strong> <span class="text-emerald-400 font-black ml-2">${r.wonPC>0?'+'+r.wonPC+' PC':''}</span></span></button>`).join('')}</div>
             <div class="text-left space-y-2 max-h-48 overflow-y-auto"><div class="text-xs font-black text-emerald-400">📚 Caderno de Revisão</div>${(d.reviewLog||[]).map((x,i)=>`<div class="p-2.5 rounded-xl bg-[#0A051A] text-xs"><div class="font-bold">${i+1}. ${x.prompt}</div><div class="text-emerald-400">Certa: ${x.correctText}</div><div class="text-purple-300/80">${x.explanation}</div></div>`).join('')}</div>
             <button id="bbl" class="w-full sm:w-auto px-8 py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm">⚔️ JOGAR OUTRA SALA</button>
           </div>`;
-        document.getElementById('bbl').onclick = () => { S.view = 'lobby'; render(); };
+        if (d.myPos <= 3 && !d.disqualified && !d.__confettiFired) { d.__confettiFired = true; fireConfetti(); }
+        document.getElementById('bbl').onclick = () => { Music.welcomedRoom = null; S.view = 'lobby'; render(); };
       } else if (S.view === 'profile') {
         const u = S.user;
         const isAdm = !u.isGuest && (String(u.email || '').toLowerCase() === 'ciarobroun@gmail.com' || String(u.username || '').toUpperCase() === 'CIAROBROUN');
