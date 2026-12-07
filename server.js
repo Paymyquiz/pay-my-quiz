@@ -54,6 +54,8 @@ async function initSupabaseDB() {
     ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS birth_date TEXT;
     ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
     ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS frame_skin TEXT DEFAULT 'default';
+    ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS total_correct INT NOT NULL DEFAULT 0;
+    ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS category_stats JSONB DEFAULT '{}'::jsonb;
     CREATE TABLE IF NOT EXISTS pmq_seen (
       user_id TEXT NOT NULL,
       q_uid TEXT NOT NULL,
@@ -89,7 +91,7 @@ async function initSupabaseDB() {
       cpfHash: r.cpf_hash, cpfMasked: r.cpf_masked, passwordHash: r.password_hash,
       termsAcceptedAt: r.terms_accepted_at, termsAcceptedIp: r.terms_accepted_ip,
       coins_total: r.coins_total, coins_redeemable: r.coins_redeemable,
-      wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date, avatarUrl: r.avatar_url || '', frameSkin: r.frame_skin || 'default'
+      wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date, avatarUrl: r.avatar_url || '', frameSkin: r.frame_skin || 'default', totalCorrect: Number(r.total_correct || 0), categoryStats: (r.category_stats && typeof r.category_stats === 'object') ? r.category_stats : {}
     };
     usersByEmail.set(String(u.email || '').toLowerCase(), u);
     usersByName.set(u.username.toLowerCase(), u);
@@ -120,8 +122,8 @@ async function initSupabaseDB() {
 async function syncUserToDB(u) {
   if (!pgPool || !u || u.isGuest) return;
   return pgPool.query(`
-    INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily, birth_date, avatar_url, frame_skin)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+    INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily, birth_date, avatar_url, frame_skin, total_correct, category_stats)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
     ON CONFLICT (id) DO UPDATE SET
       username = EXCLUDED.username,
       full_name = EXCLUDED.full_name,
@@ -135,8 +137,10 @@ async function syncUserToDB(u) {
       level = EXCLUDED.level,
       last_daily = EXCLUDED.last_daily,
       avatar_url = EXCLUDED.avatar_url,
-      frame_skin = EXCLUDED.frame_skin
-  `, [u.id, u.username, u.fullName, u.email, u.cpfHash, u.cpfMasked, u.passwordHash, u.termsAcceptedAt, u.termsAcceptedIp, u.coins_total, u.coins_redeemable, u.wins, u.matches_played, u.xp, u.level, u.lastDaily, u.birthDate || null, u.avatarUrl || '', u.frameSkin || 'default']).catch(e => console.error('[DB syncUser]', e.message));
+      frame_skin = EXCLUDED.frame_skin,
+      total_correct = EXCLUDED.total_correct,
+      category_stats = EXCLUDED.category_stats
+  `, [u.id, u.username, u.fullName, u.email, u.cpfHash, u.cpfMasked, u.passwordHash, u.termsAcceptedAt, u.termsAcceptedIp, u.coins_total, u.coins_redeemable, u.wins, u.matches_played, u.xp, u.level, u.lastDaily, u.birthDate || null, u.avatarUrl || '', u.frameSkin || 'default', Number(u.totalCorrect || 0), JSON.stringify(u.categoryStats || {})]).catch(e => console.error('[DB syncUser]', e.message));
 }
 
 function syncSeenToDB(userId, qUid) {
@@ -774,32 +778,81 @@ function pickLowestCountCategory() {
   return best;
 }
 
-async function callGeminiJSON(apiKey, promptText) {
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'];
-  let lastErr = null;
-  for (const model of models) {
-    try {
-      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: promptText }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 1.0 }
-        })
-      });
-      if (!resp.ok) { const et = await resp.text().catch(()=>''); lastErr = new Error(`${model} HTTP ${resp.status}: ${et.slice(0,120)}`); continue; }
-      const data = await resp.json();
-      let raw = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]').trim();
-      raw = raw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    } catch (e) {
-      lastErr = e;
+let discoveredGeminiModel = null;
+
+async function discoverFlashModel(apiKey) {
+  if (discoveredGeminiModel) return discoveredGeminiModel;
+  try {
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const list = (data.models || []).filter(m =>
+      Array.isArray(m.supportedGenerationMethods) &&
+      m.supportedGenerationMethods.includes('generateContent') &&
+      /gemini/i.test(m.name) &&
+      !/embedding|tts|image|live|audio|vision|robotics/i.test(m.name)
+    );
+    const preferred = list.find(m => /flash-lite/i.test(m.name)) || list.find(m => /flash/i.test(m.name)) || list[0];
+    if (preferred && preferred.name) {
+      discoveredGeminiModel = preferred.name.replace(/^models\//, '');
+      console.log(`[IA] Modelo Gemini descoberto automaticamente: ${discoveredGeminiModel}`);
+      return discoveredGeminiModel;
     }
+  } catch {}
+  return null;
+}
+
+async function callGeminiJSON(apiKey, promptText) {
+  const candidates = [];
+  if (discoveredGeminiModel) candidates.push(discoveredGeminiModel);
+  candidates.push('gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest');
+  const tried = new Set();
+  let lastErr = null;
+
+  const tryModel = async (model) => {
+    if (!model || tried.has(model)) return null;
+    tried.add(model);
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: promptText }] }],
+        generationConfig: { responseMimeType: 'application/json' }
+      })
+    });
+    if (!resp.ok) {
+      const et = await resp.text().catch(() => '');
+      lastErr = new Error(`${model} HTTP ${resp.status}: ${et.slice(0, 120)}`);
+      return null;
+    }
+    const data = await resp.json();
+    let raw = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]').trim();
+    raw = raw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      discoveredGeminiModel = model;
+      return parsed;
+    }
+    return null;
+  };
+
+  for (const m of candidates) {
+    try {
+      const res = await tryModel(m);
+      if (res) return res;
+    } catch (e) { lastErr = e; }
+  }
+  // Auto-discovery fallback: consulta a lista oficial de modelos ativos para esta chave!
+  discoveredGeminiModel = null;
+  const autoModel = await discoverFlashModel(apiKey);
+  if (autoModel) {
+    try {
+      const res = await tryModel(autoModel);
+      if (res) return res;
+    } catch (e) { lastErr = e; }
   }
   throw lastErr || new Error('Gemini sem resposta');
 }
-
 async function generateAIQuestionsBatch(category) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return 0;
@@ -1223,6 +1276,15 @@ function applyAns(room, userId, idx, ms) {
   const ok = idx === q.correctIndex;
   if (ok) {
     p.streak++; p.correctCount++;
+    if (!p.isBot) {
+      const uStat = usersById.get(p.userId);
+      if (uStat && !uStat.isGuest) {
+        uStat.totalCorrect = Number(uStat.totalCorrect || 0) + 1;
+        if (!uStat.categoryStats || typeof uStat.categoryStats !== 'object') uStat.categoryStats = {};
+        const catKey = q.category || room.category || 'Conhecimentos Gerais';
+        uStat.categoryStats[catKey] = (uStat.categoryStats[catKey] || 0) + 1;
+      }
+    }
     const pts = 1000 + Math.round(Math.max(0, 1 - ms / (room.timePerQ * 1000)) * 400) + (p.streak > 1 ? 150 : 0);
     p.score += pts; p.lastDelta = pts;
   } else {
@@ -1561,6 +1623,54 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/api/player/:userId', (req, res) => {
+  const pid = String(req.params.userId || '');
+  if (pid.startsWith('bot-')) {
+    return res.json({
+      ok: true,
+      player: {
+        userId: pid, username: 'Bot de Treino', isBot: true, level: 5, xp: 2100,
+        totalCorrect: 120, wins: 8, matchesPlayed: 25, globalRank: null,
+        bestCategory: 'Aleatório (Todos os Temas)', bestCategoryHits: 120,
+        avatarUrl: '', frameSkin: 'cyber'
+      }
+    });
+  }
+  const u = usersById.get(pid);
+  if (!u) return res.status(404).json({ ok: false, error: 'Jogador não encontrado.' });
+
+  // Calcula posição exata no Ranking Geral
+  const ranked = Array.from(usersById.values())
+    .filter(x => !x.isGuest)
+    .sort((a, b) => (b.wins - a.wins) || (b.xp - a.xp));
+  const rankIdx = ranked.findIndex(x => x.id === u.id);
+  const globalRank = rankIdx >= 0 ? rankIdx + 1 : null;
+
+  // Descobre qual sala/tema o jogador mais acertou
+  const stats = (u.categoryStats && typeof u.categoryStats === 'object') ? u.categoryStats : {};
+  let bestCat = null, bestHits = 0;
+  for (const [k, v] of Object.entries(stats)) {
+    if (Number(v) > bestHits) { bestHits = Number(v); bestCat = k; }
+  }
+
+  res.json({
+    ok: true,
+    player: {
+      userId: u.id, username: u.username, isBot: false, isGuest: !!u.isGuest,
+      level: u.level || 1, xp: u.xp || 0,
+      totalCorrect: Number(u.totalCorrect || 0),
+      wins: Number(u.wins || 0),
+      matchesPlayed: Number(u.matches_played || 0),
+      globalRank,
+      totalRanked: ranked.length,
+      bestCategory: bestCat || 'Ainda jogando para definir',
+      bestCategoryHits: bestHits,
+      avatarUrl: u.avatarUrl || '',
+      frameSkin: u.frameSkin || 'default'
+    }
+  });
+});
+
 app.get('/api/wallet/:id', (req, res) => {
   const u = usersById.get(req.params.id);
   if (!u) return res.status(404).json({ error: 'Usuário não encontrado.' });
@@ -1592,7 +1702,7 @@ app.post('/api/pix/withdraw', (req, res) => {
 });
 
 app.get('/api/leaderboard', (req, res) => {
-  res.json(Array.from(usersById.values()).sort((a, b) => b.wins - a.wins || b.xp - a.xp).slice(0, 25));
+  res.json(Array.from(usersById.values()).filter(u => !u.isGuest).sort((a, b) => b.wins - a.wins || b.xp - a.xp).slice(0, 25).map(u => ({ userId: u.id, username: u.username, wins: u.wins, level: u.level, xp: u.xp, totalCorrect: Number(u.totalCorrect || 0), avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default' })));
 });
 
 
@@ -2022,5 +2132,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.10 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.11 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
