@@ -497,6 +497,7 @@ const THEME_STYLES = {
 
 // 25 Salas Oficiais (Mínimo 10 jog. nas competitivas + Mega Arena 100P + Gratuitas 5 PC)
 const OFFICIAL_TEMPLATES = [
+  { baseId:'arena-dia-100', name:'ARENA DO DIA (2× XP)', category:'__DAILY__', entryPC:20, maxPlayers:100, minPlayersOverride:15, qCount:15, timePerQ:12, featured:true, isDailyArena:true, xpMultiplier:2, scheduleWindows:[[11,13],[18,20]] },
   { baseId:'mega-100', name:'MEGA ARENA BATTLE ROYALE', category:'Aleatório (Todos os Temas)', entryPC:10, maxPlayers:100, qCount:15, timePerQ:12, featured:true, scheduleWindows:[[11,13],[18,20]] },
   { baseId:'mega-vip-100', name:'MEGA ARENA VIP 50 PC', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:100, qCount:15, timePerQ:12, featured:true, scheduleWindows:[[11,13],[18,20]] },
   { baseId:'pro-20', name:'Torneio Mestres Pro', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:20, qCount:15, timePerQ:12, featured:true },
@@ -1063,6 +1064,14 @@ function calcEco(entryPC, playerCount) {
   return { grossPC, housePC, netPrizePC, prizes: weights.map((w, i) => ({ pos: i + 1, pc: Math.max(1, Math.round(netPrizePC * w)) })) };
 }
 
+function getDailyTheme() {
+  const realCats = CATEGORIES.filter(c => c !== 'Aleatório (Todos os Temas)');
+  const dateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()); // YYYY-MM-DD
+  let hash = 0;
+  for (let i = 0; i < dateStr.length; i++) hash = ((hash * 31) + dateStr.charCodeAt(i)) >>> 0;
+  return realCats[hash % realCats.length] || 'Conhecimentos Gerais';
+}
+
 function getOfficialTimingRules(maxPlayers) {
   if (maxPlayers >= 100) return { minPlayers: 10, waitInitSec: 120, waitBonusSec: 20, waitCapSec: 180 };
   if (maxPlayers >= 15) return { minPlayers: 6, waitInitSec: 60, waitBonusSec: 15, waitCapSec: 120 };
@@ -1135,13 +1144,15 @@ function spawnOfficialRoom(tpl) {
   const n = (spawnSeq.get(tpl.baseId) || 0) + 1;
   spawnSeq.set(tpl.baseId, n);
   const id = `${tpl.baseId}-${n}`;
-  const style = THEME_STYLES[tpl.category] || THEME_STYLES['Conhecimentos Gerais'];
+  const resolvedCat = tpl.category === '__DAILY__' ? getDailyTheme() : tpl.category;
+  const style = THEME_STYLES[resolvedCat] || THEME_STYLES['Conhecimentos Gerais'];
   const timing = getOfficialTimingRules(tpl.maxPlayers);
   const r = {
-    id, baseId: tpl.baseId, isOfficial: true, template: tpl,
+    id, baseId: tpl.baseId, isOfficial: true, isDailyArena: !!tpl.isDailyArena,
+    xpMultiplier: tpl.xpMultiplier || 1, template: tpl,
     name: n > 1 ? `${tpl.name} #${n}` : tpl.name,
-    category: tpl.category, entryPC: tpl.entryPC, maxPlayers: tpl.maxPlayers,
-    minPlayers: timing.minPlayers, waitInitSec: timing.waitInitSec,
+    category: resolvedCat, entryPC: tpl.entryPC, maxPlayers: tpl.maxPlayers,
+    minPlayers: tpl.minPlayersOverride || timing.minPlayers, waitInitSec: timing.waitInitSec,
     waitBonusSec: timing.waitBonusSec, waitCapSec: timing.waitCapSec,
     autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
     scheduleWindows: tpl.scheduleWindows || null,
@@ -1166,14 +1177,28 @@ function lobbySnap() {
         id: r.id, name: r.name, category: r.category, entryPC: r.entryPC,
         maxPlayers: r.maxPlayers, minPlayers: r.minPlayers || 2, isOfficial: !!r.isOfficial,
         currentPlayers: r.players.length, qCount: r.qCount, timePerQ: r.timePerQ,
-        featured: r.featured, grad: r.grad, icon: r.icon, creator: r.creator, economy: r.economy,
+        featured: r.featured, isDailyArena: !!r.isDailyArena, xpMultiplier: r.xpMultiplier || 1,
+        grad: r.grad, icon: r.icon, creator: r.creator, economy: r.economy,
         isOpenNow: sched.isOpenNow, scheduleLabel: sched.scheduleLabel, autoStartAt: r.autoStartAt || null
       };
     });
 }
 
 // Atualiza o lobby a cada 60s para abrir/fechar automaticamente Mega Arenas às 11h, 13h, 18h e 20h
-setInterval(() => { try { io.emit('lobby:update', lobbySnap()); } catch {} }, 60000);
+setInterval(() => {
+  try {
+    const todayTheme = getDailyTheme();
+    for (const r of rooms.values()) {
+      if (r.isDailyArena && r.status === 'WAITING' && r.players.length === 0 && r.category !== todayTheme) {
+        r.category = todayTheme;
+        const st = THEME_STYLES[todayTheme] || THEME_STYLES['Conhecimentos Gerais'];
+        r.grad = st.grad; r.icon = st.icon;
+      }
+    }
+    io.emit('lobby:update', lobbySnap());
+    io.emit('online:count', io.engine ? io.engine.clientsCount : 1);
+  } catch {}
+}, 60000);
 
 function pushTx(userId, desc, amount_pc) {
   if (!ledgerByUser.has(userId)) ledgerByUser.set(userId, []);
@@ -1184,7 +1209,7 @@ function pushTx(userId, desc, amount_pc) {
 function sortBoard(room) {
   return [...room.players]
     .sort((a, b) => (b.score - a.score) || (b.correctCount - a.correctCount) || ((a.avgMs || 99999) - (b.avgMs || 99999)))
-    .map((p, i) => ({ pos: i + 1, userId: p.userId, username: p.username, score: p.score, correctCount: p.correctCount, avgMs: p.avgMs, answeredCurrent: p.answeredCurrent, lastDelta: p.lastDelta, disqualified: p.disqualified }));
+    .map((p, i) => ({ pos: i + 1, userId: p.userId, username: p.username, avatarUrl: p.avatarUrl || '', frameSkin: p.frameSkin || 'default', score: p.score, correctCount: p.correctCount, avgMs: p.avgMs, answeredCurrent: p.answeredCurrent, lastDelta: p.lastDelta, disqualified: p.disqualified }));
 }
 
 function compactBoard(fullBoard) {
@@ -1344,7 +1369,7 @@ function finishMatch(room) {
       const u = usersById.get(p.userId);
       if (u) {
         u.matches_played++;
-        u.xp += 50 + (p.correctCount * 15) + (row.pos <= 3 ? 100 : 0);
+        u.xp += (50 + (p.correctCount * 15) + (row.pos <= 3 ? 100 : 0)) * (room.xpMultiplier || 1);
         u.level = 1 + Math.floor(u.xp / 250);
         if (row.pos === 1 && !p.disqualified) u.wins++;
         if (wonPC > 0) {
@@ -1864,6 +1889,7 @@ function listPublicChatMeta() {
 
 // ==================== SOCKET.IO ====================
 io.on('connection', socket => {
+  try { io.emit('online:count', io.engine ? io.engine.clientsCount : 1); } catch {}
   socket.on('auth', ({ userId }) => {
     socket.data.userId = userId;
     socket.emit('lobby:update', lobbySnap());
@@ -2038,6 +2064,7 @@ io.on('connection', socket => {
   });
 
   socket.on('disconnect', () => {
+    try { io.emit('online:count', Math.max(1, (io.engine ? io.engine.clientsCount : 1))); } catch {}
     const uid = socket.data.userId;
     if (!uid) return;
     for (const r of rooms.values()) {
@@ -2186,5 +2213,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.15 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.0 (Visual Pro + Arena do Dia 2x XP) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
