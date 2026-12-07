@@ -55,6 +55,7 @@ async function initSupabaseDB() {
     ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
     ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS frame_skin TEXT DEFAULT 'default';
     ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS total_correct INT NOT NULL DEFAULT 0;
+    ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS total_wrong INT NOT NULL DEFAULT 0;
     ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS category_stats JSONB DEFAULT '{}'::jsonb;
     CREATE TABLE IF NOT EXISTS pmq_seen (
       user_id TEXT NOT NULL,
@@ -91,7 +92,7 @@ async function initSupabaseDB() {
       cpfHash: r.cpf_hash, cpfMasked: r.cpf_masked, passwordHash: r.password_hash,
       termsAcceptedAt: r.terms_accepted_at, termsAcceptedIp: r.terms_accepted_ip,
       coins_total: r.coins_total, coins_redeemable: r.coins_redeemable,
-      wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date, avatarUrl: r.avatar_url || '', frameSkin: r.frame_skin || 'default', totalCorrect: Number(r.total_correct || 0), categoryStats: (r.category_stats && typeof r.category_stats === 'object') ? r.category_stats : {}
+      wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date, avatarUrl: r.avatar_url || '', frameSkin: r.frame_skin || 'default', totalCorrect: Number(r.total_correct || 0), totalWrong: Number(r.total_wrong || 0), categoryStats: (r.category_stats && typeof r.category_stats === 'object') ? r.category_stats : {}
     };
     usersByEmail.set(String(u.email || '').toLowerCase(), u);
     usersByName.set(u.username.toLowerCase(), u);
@@ -122,8 +123,8 @@ async function initSupabaseDB() {
 async function syncUserToDB(u) {
   if (!pgPool || !u || u.isGuest) return;
   return pgPool.query(`
-    INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily, birth_date, avatar_url, frame_skin, total_correct, category_stats)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+    INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily, birth_date, avatar_url, frame_skin, total_correct, total_wrong, category_stats)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
     ON CONFLICT (id) DO UPDATE SET
       username = EXCLUDED.username,
       full_name = EXCLUDED.full_name,
@@ -139,8 +140,9 @@ async function syncUserToDB(u) {
       avatar_url = EXCLUDED.avatar_url,
       frame_skin = EXCLUDED.frame_skin,
       total_correct = EXCLUDED.total_correct,
+      total_wrong = EXCLUDED.total_wrong,
       category_stats = EXCLUDED.category_stats
-  `, [u.id, u.username, u.fullName, u.email, u.cpfHash, u.cpfMasked, u.passwordHash, u.termsAcceptedAt, u.termsAcceptedIp, u.coins_total, u.coins_redeemable, u.wins, u.matches_played, u.xp, u.level, u.lastDaily, u.birthDate || null, u.avatarUrl || '', u.frameSkin || 'default', Number(u.totalCorrect || 0), JSON.stringify(u.categoryStats || {})]).catch(e => console.error('[DB syncUser]', e.message));
+  `, [u.id, u.username, u.fullName, u.email, u.cpfHash, u.cpfMasked, u.passwordHash, u.termsAcceptedAt, u.termsAcceptedIp, u.coins_total, u.coins_redeemable, u.wins, u.matches_played, u.xp, u.level, u.lastDaily, u.birthDate || null, u.avatarUrl || '', u.frameSkin || 'default', Number(u.totalCorrect || 0), Number(u.totalWrong || 0), JSON.stringify(u.categoryStats || {})]).catch(e => console.error('[DB syncUser]', e.message));
 }
 
 function syncSeenToDB(userId, qUid) {
@@ -1070,7 +1072,7 @@ function getOfficialTimingRules(maxPlayers) {
 function roomStatePayload(r) {
   const currentEco = r.players.length > 0 ? calcEco(r.entryPC, r.players.length) : r.economy;
   return {
-    roomId: r.id, name: r.name, category: r.category, isOfficial: !!r.isOfficial,
+    roomId: r.id, name: r.name, category: r.category, isOfficial: !!r.isOfficial, isPrivate: !!r.isPrivate, inviteCode: r.inviteCode || null,
     creatorId: r.creatorId || null, creator: r.creator,
     maxPlayers: r.maxPlayers, minPlayers: r.minPlayers || 2,
     waitBonusSec: r.waitBonusSec || 0, autoStartAt: r.autoStartAt || null,
@@ -1156,7 +1158,7 @@ OFFICIAL_TEMPLATES.forEach(t => spawnOfficialRoom(t));
 
 function lobbySnap() {
   return Array.from(rooms.values())
-    .filter(r => r.status === 'WAITING')
+    .filter(r => r.status === 'WAITING' && !r.isPrivate)
     .sort((a, b) => (b.featured - a.featured) || (b.players.length - a.players.length))
     .map(r => {
       const sched = getRoomScheduleStatus(r);
@@ -1289,6 +1291,10 @@ function applyAns(room, userId, idx, ms) {
     p.score += pts; p.lastDelta = pts;
   } else {
     p.streak = 0; p.score = Math.max(0, p.score - 200); p.lastDelta = -200;
+    if (!p.isBot) {
+      const uStat = usersById.get(p.userId);
+      if (uStat && !uStat.isGuest) uStat.totalWrong = Number(uStat.totalWrong || 0) + 1;
+    }
   }
   p.reviewLog.push({ prompt: q.prompt, isCorrect: ok, correctText: q.options[q.correctIndex], explanation: q.explanation });
   if (!p.isBot || room.players.length <= 20) {
@@ -1588,7 +1594,7 @@ app.post('/api/profile/update', (req, res) => {
   if (checkModeration(newUsername).blocked) return res.status(400).json({ ok: false, error: 'Apelido impróprio bloqueado pela moderação.' });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) return res.status(400).json({ ok: false, error: 'E-mail inválido.' });
   if (!ALLOWED_FRAMES.has(newFrame)) return res.status(400).json({ ok: false, error: 'Moldura inválida.' });
-  if (newAvatar && (!newAvatar.startsWith('data:image/') || newAvatar.length > 120000)) {
+  if (newAvatar && (!newAvatar.startsWith('data:image/') || newAvatar.length > 350000)) {
     return res.status(400).json({ ok: false, error: 'Foto inválida ou muito grande.' });
   }
 
@@ -1653,18 +1659,29 @@ app.get('/api/player/:userId', (req, res) => {
     if (Number(v) > bestHits) { bestHits = Number(v); bestCat = k; }
   }
 
+  let bestCategoryRank = null;
+  if (bestCat && bestHits > 0) {
+    const catRanked = ranked
+      .filter(x => Number(x.categoryStats?.[bestCat] || 0) > 0)
+      .sort((a, b) => Number(b.categoryStats?.[bestCat] || 0) - Number(a.categoryStats?.[bestCat] || 0));
+    const cIdx = catRanked.findIndex(x => x.id === u.id);
+    if (cIdx >= 0) bestCategoryRank = cIdx + 1;
+  }
+
   res.json({
     ok: true,
     player: {
       userId: u.id, username: u.username, isBot: false, isGuest: !!u.isGuest,
       level: u.level || 1, xp: u.xp || 0,
       totalCorrect: Number(u.totalCorrect || 0),
+      totalWrong: Number(u.totalWrong || 0),
       wins: Number(u.wins || 0),
       matchesPlayed: Number(u.matches_played || 0),
       globalRank,
       totalRanked: ranked.length,
       bestCategory: bestCat || 'Ainda jogando para definir',
       bestCategoryHits: bestHits,
+      bestCategoryRank,
       avatarUrl: u.avatarUrl || '',
       frameSkin: u.frameSkin || 'default'
     }
@@ -1871,29 +1888,36 @@ io.on('connection', socket => {
     const u = usersById.get(socket.data.userId);
     const cleanRoomName = String(p?.name || 'Sala Aberta').trim().slice(0, 34);
     if (checkModeration(cleanRoomName).blocked) return cb && cb({ ok: false, error: 'Nome de sala impróprio bloqueado pela moderação.' });
-    const id = 'pub-' + crypto.randomBytes(3).toString('hex');
+    const id = 'priv-' + crypto.randomBytes(3).toString('hex');
+    const inviteCode = 'QUIZ-' + Math.floor(1000 + Math.random() * 8999);
     const maxP = Math.max(5, Math.min(100, Number(p?.maxPlayers) || 10));
     const qCnt = Math.max(10, Math.min(15, Number(p?.qCount) || 10));
     const entry = Math.max(0, Number(p?.entryPC) || 0);
     const cat = CATEGORIES.includes(p?.category) ? p.category : CATEGORIES[0];
     const style = THEME_STYLES[cat] || THEME_STYLES['Conhecimentos Gerais'];
     rooms.set(id, {
-      id, isOfficial: false, name: cleanRoomName,
+      id, isOfficial: false, isPrivate: true, inviteCode, name: cleanRoomName,
       category: cat, entryPC: entry, maxPlayers: maxP, minPlayers: 2,
       waitInitSec: 0, waitBonusSec: 0, waitCapSec: 0, autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
       scheduleWindows: null, qCount: qCnt, timePerQ: 9,
       featured: false, grad: style.grad, icon: style.icon, creator: u ? u.username : 'Jogador', creatorId: u ? u.id : null,
       economy: calcEco(entry, maxP), status: 'WAITING', players: [], questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
     });
-    io.emit('lobby:update', lobbySnap());
-    if (cb) cb({ ok: true, roomId: id });
+    if (cb) cb({ ok: true, roomId: id, inviteCode });
   });
 
-  socket.on('room:join', ({ roomId, userId }, cb) => {
+  socket.on('room:join', ({ roomId, inviteCode, userId }, cb) => {
     const uid = socket.data.userId || userId;
     if (uid) socket.data.userId = uid;
     const u = usersById.get(uid);
-    const r = rooms.get(roomId);
+    let r = roomId ? rooms.get(roomId) : null;
+    if (!r && inviteCode) {
+      const cleanCode = String(inviteCode).trim().toUpperCase();
+      for (const rm of rooms.values()) {
+        if (rm.inviteCode && rm.inviteCode.toUpperCase() === cleanCode) { r = rm; break; }
+      }
+      if (!r) return cb && cb({ ok: false, error: `Código "${cleanCode}" não encontrado ou sala já encerrada.` });
+    }
     if (!u) return cb && cb({ ok: false, error: 'Sessão expirada — atualize e entre novamente.' });
     if (!r) return cb && cb({ ok: false, error: 'Esta sala já fechou! Escolha outra sala aberta.' });
     if (r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Esta sala já começou! Escolha a nova sala aberta.' });
@@ -2132,5 +2156,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.11 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.12 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
