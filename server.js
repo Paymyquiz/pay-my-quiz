@@ -52,6 +52,8 @@ async function initSupabaseDB() {
       birth_date TEXT
     );
     ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS birth_date TEXT;
+    ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+    ALTER TABLE pmq_users ADD COLUMN IF NOT EXISTS frame_skin TEXT DEFAULT 'default';
     CREATE TABLE IF NOT EXISTS pmq_seen (
       user_id TEXT NOT NULL,
       q_uid TEXT NOT NULL,
@@ -87,7 +89,7 @@ async function initSupabaseDB() {
       cpfHash: r.cpf_hash, cpfMasked: r.cpf_masked, passwordHash: r.password_hash,
       termsAcceptedAt: r.terms_accepted_at, termsAcceptedIp: r.terms_accepted_ip,
       coins_total: r.coins_total, coins_redeemable: r.coins_redeemable,
-      wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date
+      wins: r.wins, matches_played: r.matches_played, xp: r.xp, level: r.level, lastDaily: r.last_daily, birthDate: r.birth_date, avatarUrl: r.avatar_url || '', frameSkin: r.frame_skin || 'default'
     };
     usersByEmail.set(String(u.email || '').toLowerCase(), u);
     usersByName.set(u.username.toLowerCase(), u);
@@ -118,9 +120,12 @@ async function initSupabaseDB() {
 async function syncUserToDB(u) {
   if (!pgPool || !u || u.isGuest) return;
   return pgPool.query(`
-    INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily, birth_date)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+    INSERT INTO pmq_users (id, username, full_name, email, cpf_hash, cpf_masked, password_hash, terms_accepted_at, terms_accepted_ip, coins_total, coins_redeemable, wins, matches_played, xp, level, last_daily, birth_date, avatar_url, frame_skin)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
     ON CONFLICT (id) DO UPDATE SET
+      username = EXCLUDED.username,
+      full_name = EXCLUDED.full_name,
+      email = EXCLUDED.email,
       password_hash = EXCLUDED.password_hash,
       coins_total = EXCLUDED.coins_total,
       coins_redeemable = EXCLUDED.coins_redeemable,
@@ -128,8 +133,10 @@ async function syncUserToDB(u) {
       matches_played = EXCLUDED.matches_played,
       xp = EXCLUDED.xp,
       level = EXCLUDED.level,
-      last_daily = EXCLUDED.last_daily
-  `, [u.id, u.username, u.fullName, u.email, u.cpfHash, u.cpfMasked, u.passwordHash, u.termsAcceptedAt, u.termsAcceptedIp, u.coins_total, u.coins_redeemable, u.wins, u.matches_played, u.xp, u.level, u.lastDaily, u.birthDate || null]).catch(e => console.error('[DB syncUser]', e.message));
+      last_daily = EXCLUDED.last_daily,
+      avatar_url = EXCLUDED.avatar_url,
+      frame_skin = EXCLUDED.frame_skin
+  `, [u.id, u.username, u.fullName, u.email, u.cpfHash, u.cpfMasked, u.passwordHash, u.termsAcceptedAt, u.termsAcceptedIp, u.coins_total, u.coins_redeemable, u.wins, u.matches_played, u.xp, u.level, u.lastDaily, u.birthDate || null, u.avatarUrl || '', u.frameSkin || 'default']).catch(e => console.error('[DB syncUser]', e.message));
 }
 
 function syncSeenToDB(userId, qUid) {
@@ -1488,6 +1495,63 @@ app.post('/api/bank-generate', async (req, res) => {
   res.json({ ok: added > 0, added, totalQuestions: STATIC_QS.length, lastAIStatus });
 });
 
+app.post('/api/admin/set-coins', (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ ok: false, error: 'Acesso restrito ao administrador.' });
+  const tok = String(req.headers['x-session-token'] || '').trim();
+  const u = usersById.get(sessions.get(tok));
+  if (!u) return res.status(404).json({ ok: false, error: 'Conta não encontrada.' });
+  const amount = Math.max(0, Math.min(100000000, Math.floor(Number(req.body?.amount) || 0)));
+  const diff = amount - u.coins_total;
+  u.coins_total = amount;
+  u.coins_redeemable = Math.min(u.coins_redeemable, amount);
+  pushTx(u.id, `👑 Ajuste ADM de Saldo (${amount} PC)`, diff);
+  syncUserToDB(u);
+  res.json({ ok: true, user: pubUser(u) });
+});
+
+const ALLOWED_FRAMES = new Set(['default', 'gold', 'fire', 'cyber', 'diamond', 'emerald']);
+
+app.post('/api/profile/update', (req, res) => {
+  const tok = String(req.headers['x-session-token'] || '').trim();
+  const u = usersById.get(sessions.get(tok));
+  if (!u || u.isGuest) return res.status(401).json({ ok: false, error: 'Faça login em uma conta cadastrada para editar o perfil.' });
+
+  const newUsername = req.body?.username !== undefined ? String(req.body.username).trim().slice(0, 20) : u.username;
+  const newEmail = req.body?.email !== undefined ? String(req.body.email).trim().toLowerCase().slice(0, 80) : u.email;
+  const newFullName = req.body?.fullName !== undefined ? String(req.body.fullName).trim().slice(0, 60) : u.fullName;
+  const newFrame = req.body?.frameSkin !== undefined ? String(req.body.frameSkin).trim() : (u.frameSkin || 'default');
+  const newAvatar = req.body?.avatarUrl !== undefined ? String(req.body.avatarUrl).trim() : (u.avatarUrl || '');
+
+  if (newUsername.length < 3) return res.status(400).json({ ok: false, error: 'Apelido deve ter pelo menos 3 caracteres.' });
+  if (checkModeration(newUsername).blocked) return res.status(400).json({ ok: false, error: 'Apelido impróprio bloqueado pela moderação.' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) return res.status(400).json({ ok: false, error: 'E-mail inválido.' });
+  if (!ALLOWED_FRAMES.has(newFrame)) return res.status(400).json({ ok: false, error: 'Moldura inválida.' });
+  if (newAvatar && (!newAvatar.startsWith('data:image/') || newAvatar.length > 120000)) {
+    return res.status(400).json({ ok: false, error: 'Foto inválida ou muito grande.' });
+  }
+
+  const oldNameKey = u.username.toLowerCase();
+  const newNameKey = newUsername.toLowerCase();
+  if (newNameKey !== oldNameKey && usersByName.has(newNameKey)) {
+    return res.status(400).json({ ok: false, error: 'Este apelido já está em uso por outro jogador.' });
+  }
+  const oldEmailKey = String(u.email || '').toLowerCase();
+  if (newEmail !== oldEmailKey && usersByEmail.has(newEmail)) {
+    return res.status(400).json({ ok: false, error: 'Este e-mail já está cadastrado em outra conta.' });
+  }
+
+  if (newNameKey !== oldNameKey) { usersByName.delete(oldNameKey); usersByName.set(newNameKey, u); }
+  if (newEmail !== oldEmailKey) { usersByEmail.delete(oldEmailKey); usersByEmail.set(newEmail, u); }
+
+  u.username = newUsername;
+  u.email = newEmail;
+  u.fullName = newFullName || u.fullName;
+  u.frameSkin = newFrame;
+  u.avatarUrl = newAvatar;
+  syncUserToDB(u);
+  res.json({ ok: true, user: pubUser(u) });
+});
+
 app.post('/api/auth/logout', (req, res) => {
   const token = String(req.body?.token || '').trim();
   if (token) {
@@ -1724,7 +1788,7 @@ io.on('connection', socket => {
     if (!r) return cb && cb({ ok: false, error: 'Esta sala já fechou! Escolha outra sala aberta.' });
     if (r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Esta sala já começou! Escolha a nova sala aberta.' });
 
-    // Se o jogador JÁ está nesta sala (ex: fechou e reabriu o app), reconecta direto na tela de espera!
+    // TRAVA ANTI-DUPLO-CLIQUE E ANTI-MÚLTIPLAS-SALAS: um jogador só pode estar em 1 sala ativa por vez!
     const existing = r.players.find(x => x.userId === u.id);
     if (existing) {
       const k = `${r.id}:${u.id}`;
@@ -1734,6 +1798,21 @@ io.on('connection', socket => {
       socket.data.roomId = r.id;
       socket.emit('room:state', roomStatePayload(r));
       return cb && cb({ ok: true });
+    }
+
+    for (const other of rooms.values()) {
+      if (other.id === r.id) continue;
+      if (other.status === 'WAITING' || other.status === 'COUNTDOWN' || other.status === 'IN_PROGRESS') {
+        if (other.players.some(x => x.userId === u.id)) {
+          if (other.status === 'WAITING') {
+            // Reenvia a tela da sala em que o jogador já está para ele poder voltar ou sair com estorno
+            socket.join(other.id);
+            socket.data.roomId = other.id;
+            socket.emit('room:state', roomStatePayload(other));
+          }
+          return cb && cb({ ok: false, error: `Você já está na sala "${other.name}"! Saia dela primeiro para entrar em outra.` });
+        }
+      }
     }
 
     // Verifica horário oficial da Mega Arena (11h–13h e 18h–20h Horário de Brasília)
@@ -1756,7 +1835,7 @@ io.on('connection', socket => {
       socket.emit('wallet:update', u);
     }
 
-    r.players.push({ userId: u.id, socketId: socket.id, username: u.username, isBot: false, paidFromRedeemable, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] });
+    r.players.push({ userId: u.id, socketId: socket.id, username: u.username, avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default', isBot: false, paidFromRedeemable, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] });
     socket.join(r.id);
     socket.data.roomId = r.id;
 
@@ -1943,5 +2022,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.8 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.9 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
