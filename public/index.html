@@ -1107,7 +1107,39 @@
           socket.emit('chat:report', { channelId: S.chatId, msgId: b.dataset.rep }, r => toast(r?.message || 'Denúncia registrada.', 'info'));
         });
       } else if (S.view === 'ranking') {
-        el.innerHTML = `<div class="glass rounded-3xl p-5 space-y-3"><h2 class="text-xl font-black">🏆 Ranking Global ao Vivo</h2>${S.lb.map((u,i)=>`<div class="flex justify-between items-center p-3 rounded-2xl bg-purple-950/70 border border-purple-500/20 text-sm"><span><strong class="text-amber-300 mr-2">#${i+1}</strong>${u.username} <span class="text-[10px] text-cyan-300 ml-1">Nv.${u.level||1}</span></span><span class="text-emerald-400 font-black">${u.wins} vitórias</span></div>`).join('') || '<p class="text-xs text-purple-300">Jogue uma partida para aparecer no ranking!</p>'}</div>`;
+        el.innerHTML = `
+          <div class="max-w-2xl mx-auto glass rounded-3xl p-5 space-y-3 border border-amber-400/35 shadow-2xl">
+            <div class="flex items-center justify-between">
+              <h2 class="text-xl font-black text-white">🏆 Ranking Global</h2>
+              <span class="text-[11px] font-bold text-purple-300">${S.lb.length} jogador(es)</span>
+            </div>
+            <div class="space-y-2.5">
+              ${S.lb.map((u, i) => {
+                const pos = u.rank || (i + 1);
+                const medal = pos === 1 ? '🥇' : pos === 2 ? '🥈' : pos === 3 ? '🥉' : `#${pos}`;
+                const ring = pos === 1 ? 'border-amber-400/60 bg-amber-500/10' : pos === 2 ? 'border-slate-300/45 bg-purple-950/80' : pos === 3 ? 'border-orange-400/45 bg-purple-950/80' : 'border-purple-500/25 bg-purple-950/65';
+                return `
+                  <button type="button" onclick="openPlayerModal('${u.userId || ''}','${String(u.username || '').replace(/'/g, '')}')" class="w-full text-left p-3 rounded-2xl border ${ring} flex items-center gap-3 active:scale-[0.99] transition-transform">
+                    <div class="w-8 text-center font-black text-base ${pos <= 3 ? 'text-amber-300' : 'text-purple-300'} shrink-0">${medal}</div>
+                    ${avatarHtml(u, 'w-14 h-14 text-base shrink-0')}
+                    <div class="flex-1 min-w-0 space-y-1">
+                      <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                          <span class="font-black text-sm text-white truncate">${u.username}</span>
+                          <span class="px-1.5 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300 text-[10px] font-black shrink-0">Nv.${u.level || 1}</span>
+                        </div>
+                        <span class="text-amber-300 font-black text-xs shrink-0">🏆 ${u.wins || 0}</span>
+                      </div>
+                      <div class="text-[11px] text-cyan-200 font-semibold truncate">🎯 Melhor tema: <strong class="text-white">${u.bestCategory || 'Ainda definindo'}</strong>${u.bestCategoryHits > 0 ? ` (${u.bestCategoryHits})` : ''}</div>
+                      <div class="flex items-center gap-3 text-[11px] font-bold">
+                        <span class="text-emerald-400">✅ ${u.totalCorrect || 0} acertos</span>
+                        <span class="text-rose-400">❌ ${u.totalWrong || 0} erros</span>
+                      </div>
+                    </div>
+                  </button>`;
+              }).join('') || '<p class="text-xs text-purple-300 text-center py-4">Jogue uma partida para aparecer no ranking!</p>'}
+            </div>
+          </div>`;
       }
     }
 
