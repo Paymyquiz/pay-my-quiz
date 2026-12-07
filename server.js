@@ -1719,7 +1719,27 @@ app.post('/api/pix/withdraw', (req, res) => {
 });
 
 app.get('/api/leaderboard', (req, res) => {
-  res.json(Array.from(usersById.values()).filter(u => !u.isGuest).sort((a, b) => b.wins - a.wins || b.xp - a.xp).slice(0, 25).map(u => ({ userId: u.id, username: u.username, wins: u.wins, level: u.level, xp: u.xp, totalCorrect: Number(u.totalCorrect || 0), avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default' })));
+  const list = Array.from(usersById.values())
+    .filter(u => !u.isGuest)
+    .sort((a, b) => (b.wins - a.wins) || (Number(b.totalCorrect || 0) - Number(a.totalCorrect || 0)) || (b.xp - a.xp))
+    .slice(0, 100)
+    .map((u, idx) => {
+      const stats = (u.categoryStats && typeof u.categoryStats === 'object') ? u.categoryStats : {};
+      let bestCategory = 'Ainda definindo', bestCategoryHits = 0;
+      for (const [k, v] of Object.entries(stats)) {
+        if (Number(v) > bestCategoryHits) { bestCategoryHits = Number(v); bestCategory = k; }
+      }
+      return {
+        rank: idx + 1, userId: u.id, username: u.username,
+        wins: Number(u.wins || 0), level: Number(u.level || 1), xp: Number(u.xp || 0),
+        matchesPlayed: Number(u.matches_played || 0),
+        totalCorrect: Number(u.totalCorrect || 0),
+        totalWrong: Number(u.totalWrong || 0),
+        bestCategory, bestCategoryHits,
+        avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default'
+      };
+    });
+  res.json(list);
 });
 
 
@@ -2156,5 +2176,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.12 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.13 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
