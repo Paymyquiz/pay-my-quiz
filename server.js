@@ -755,6 +755,7 @@ const AI_SUBTOPICS = {
 };
 
 const aiGeneratingCats = new Set();
+let lastAIStatus = { ok: !!process.env.GEMINI_API_KEY, msg: process.env.GEMINI_API_KEY ? 'Aguardando 1º lote...' : 'GEMINI_API_KEY não configurada', lastAt: null };
 const ALL_REAL_CATS = CATEGORIES.filter(c => c !== 'Aleatório (Todos os Temas)');
 
 function pickLowestCountCategory() {
@@ -827,9 +828,11 @@ async function generateAIQuestionsBatch(category) {
       added++;
     }
     const catTotal = STATIC_QS.filter(q => q.c === targetCat).length;
+    lastAIStatus = { ok: true, msg: `+${added} novas em ${targetCat}`, lastAt: new Date().toISOString() };
     console.log(`[IA] +${added} perguntas inéditas salvas para "${targetCat}" (Tema: ${catTotal} | Total geral: ${STATIC_QS.length})`);
     return added;
   } catch (err) {
+    lastAIStatus = { ok: false, msg: err.message, lastAt: new Date().toISOString() };
     console.error('[IA Feeder]', err.message);
     return 0;
   } finally {
@@ -1146,18 +1149,30 @@ function startMatch(room) {
     io.to(room.id).emit('room:state', roomStatePayload(room));
     io.to(room.id).emit('match:countdown', { message: `🔥 Partida fechada com ${room.players.length} jogadores! Prêmio: ${room.economy.netPrizePC} PC. Começando...` });
 
-    if (process.env.GEMINI_API_KEY) {
-      generateAIQuestionsBatch(room.category).catch(() => {});
-    }
+    const seenSet = new Set();
+    pids.forEach(id => { const s = seenByUser.get(id); if (s) s.forEach(u => seenSet.add(u)); });
+    const unseenCount = STATIC_QS.filter(q => (room.category === 'Aleatório (Todos os Temas)' || q.c === room.category) && !seenSet.has(q.uid)).length;
 
-    room.questions = pickQuestions(room.category, room.qCount, pids);
-    setTimeout(() => {
+    const launchNow = () => {
       try {
+        room.questions = pickQuestions(room.category, room.qCount, pids);
         room.status = 'IN_PROGRESS';
         room.currentQIndex = 0;
         sendQ(room);
       } catch (e) { console.error('[sendQ error]', e.message); }
-    }, 1500);
+    };
+
+    if (process.env.GEMINI_API_KEY && unseenCount < room.qCount) {
+      // Jogador já respondeu quase tudo desse tema -> aguarda até 5s a IA gerar +15 perguntas 100% inéditas ANTES de começar!
+      io.to(room.id).emit('match:countdown', { message: '🧠 Gerando perguntas 100% inéditas com IA para esta sala...' });
+      Promise.race([
+        generateAIQuestionsBatch(room.category).catch(() => 0),
+        new Promise(res => setTimeout(res, 5000))
+      ]).then(() => setTimeout(launchNow, 600));
+    } else {
+      if (process.env.GEMINI_API_KEY) generateAIQuestionsBatch(room.category).catch(() => {});
+      setTimeout(launchNow, 1500);
+    }
   } catch (err) {
     console.error('[startMatch error]', err.message);
     room.questions = pickQuestions(room.category, room.qCount, []);
@@ -1445,6 +1460,34 @@ app.post('/api/daily-bonus', (req, res) => {
   res.json({ user: u, ledger: ledgerByUser.get(u.id) || [] });
 });
 
+const ADMIN_EMAILS = new Set(['ciarobroun@gmail.com']);
+function isAdminReq(req) {
+  const tok = String(req.headers['x-session-token'] || '').trim();
+  const uid = sessions.get(tok);
+  const u = uid ? usersById.get(uid) : null;
+  return !!(u && (ADMIN_EMAILS.has(String(u.email || '').toLowerCase()) || String(u.username || '').toUpperCase() === 'CIAROBROUN'));
+}
+
+app.get('/api/bank-status', (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ ok: false, error: 'Acesso restrito ao administrador.' });
+  const aiCount = STATIC_QS.filter(q => String(q.uid || '').startsWith('AI-')).length;
+  res.json({
+    totalQuestions: STATIC_QS.length,
+    curatedCount: STATIC_QS.length - aiCount,
+    aiCount,
+    geminiConfigured: !!process.env.GEMINI_API_KEY,
+    lastAIStatus
+  });
+});
+
+app.post('/api/bank-generate', async (req, res) => {
+  if (!isAdminReq(req)) return res.status(403).json({ ok: false, error: 'Acesso restrito ao administrador.' });
+  if (!process.env.GEMINI_API_KEY) return res.json({ ok: false, error: 'GEMINI_API_KEY não configurada no Render.' });
+  const cat = String(req.body?.category || 'Aleatório (Todos os Temas)');
+  const added = await generateAIQuestionsBatch(cat);
+  res.json({ ok: added > 0, added, totalQuestions: STATIC_QS.length, lastAIStatus });
+});
+
 app.post('/api/auth/logout', (req, res) => {
   const token = String(req.body?.token || '').trim();
   if (token) {
@@ -1641,7 +1684,12 @@ io.on('connection', socket => {
     };
     rooms.set(id, r);
     socket.join(id); socket.data.roomId = id;
-    io.to(id).emit('room:state', { roomId: id, name: r.name, category: r.category, maxPlayers: r.maxPlayers, qCount: r.qCount, entryPC: 0, economy: r.economy, status: r.status, players: r.players, totalJoined: 1 });
+    io.to(id).emit('room:state', roomStatePayload(r));
+    if (process.env.GEMINI_API_KEY) {
+      const uSeen = seenByUser.get(u.id) || new Set();
+      const left = STATIC_QS.filter(q => (cat === 'Aleatório (Todos os Temas)' || q.c === cat) && !uSeen.has(q.uid)).length;
+      if (left < r.qCount + 15) generateAIQuestionsBatch(cat).catch(() => {});
+    }
     if (cb) cb({ ok: true, roomId: id });
   });
 
@@ -1895,5 +1943,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.6 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.8 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
