@@ -55,11 +55,12 @@
         <button id="btn-music" title="Ligar/Desligar Música" class="px-2.5 py-1.5 rounded-xl bg-purple-950/90 border border-purple-400/40 text-xs font-black text-emerald-300 active:scale-95">🎵 ON</button>
         <button id="btn-next-song" title="Trocar Música" class="px-2 py-1.5 rounded-xl bg-purple-950/90 border border-purple-400/40 text-xs font-black text-cyan-300 active:scale-95">⏭️</button>
         <button id="btn-daily" class="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 font-black text-[11px] shadow-md active:scale-95">🎁 +10 PC</button>
-        <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-950/80 border border-amber-400/40 text-xs font-extrabold">
+        <button id="btn-profile" title="Minha Conta e Sair" class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-950/90 border border-amber-400/50 text-xs font-extrabold active:scale-95 transition-transform">
           <span class="text-amber-300" id="hdr-pc">0 PC</span>
           <span class="text-purple-500">|</span>
           <span class="text-emerald-400 text-[11px]" id="hdr-lvl">Nv.1</span>
-        </div>
+          <span class="text-sm ml-0.5">👤</span>
+        </button>
       </div>
     </div>
   </header>
@@ -607,7 +608,7 @@
             <div class="flex flex-wrap justify-center gap-2 pt-2">
               <button id="blv" class="px-4 py-2.5 rounded-2xl bg-purple-950 border border-purple-500/40 text-xs font-bold text-purple-200">Sair e Estornar</button>
               ${isCreator && (r.totalJoined || r.players.length) >= 2 ? `<button id="bsnow" class="px-4 py-2.5 rounded-2xl neon-btn text-slate-950 text-xs font-black shadow-lg">🚀 Iniciar Agora</button>` : ''}
-              <button id="bfb" class="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-xs font-black text-white shadow-lg">🤖 Completar com Bots (Testar Agora)</button>
+              ${r.entryPC === 0 ? `<button id="bfb" class="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-xs font-black text-white shadow-lg">🤖 Completar com Bots (Testar Agora)</button>` : ''}
             </div>
           </div></div>`;
         if (waitTickTimer) { clearInterval(waitTickTimer); waitTickTimer = null; }
@@ -625,7 +626,7 @@
         }
         document.getElementById('blv').onclick = () => { if (waitTickTimer) { clearInterval(waitTickTimer); waitTickTimer = null; } socket.emit('room:leave', { roomId: r.roomId, userId: S.user?.id }); S.room = null; S.view = 'lobby'; render(); };
         if (document.getElementById('bsnow')) document.getElementById('bsnow').onclick = () => socket.emit('room:start_now', { roomId: r.roomId, userId: S.user?.id }, res => { if (res && !res.ok) toast(res.error, 'warning'); });
-        document.getElementById('bfb').onclick = () => { socket.emit('room:fill_bots', { roomId: r.roomId, userId: S.user?.id }); setTimeout(() => { if (S.view === 'waiting') socket.emit('room:sync', { roomId: r.roomId, userId: S.user?.id }); }, 2800); };
+        if (document.getElementById('bfb')) document.getElementById('bfb').onclick = () => { socket.emit('room:fill_bots', { roomId: r.roomId, userId: S.user?.id }); setTimeout(() => { if (S.view === 'waiting') socket.emit('room:sync', { roomId: r.roomId, userId: S.user?.id }); }, 2800); };
       } else if (S.view === 'arena') {
         const q = S.q, rev = S.rev, L = ['A','B','C','D'];
         el.innerHTML = `
@@ -667,6 +668,79 @@
             <button id="bbl" class="w-full sm:w-auto px-8 py-3.5 rounded-2xl neon-btn text-slate-950 font-black text-sm">⚔️ JOGAR OUTRA SALA</button>
           </div>`;
         document.getElementById('bbl').onclick = () => { S.view = 'lobby'; render(); };
+      } else if (S.view === 'profile') {
+        const u = S.user;
+        const initials = String(u.username || 'PM').slice(0, 2).toUpperCase();
+        const xpCur = (u.xp || 0) % 500;
+        const xpPct = Math.min(100, Math.round((xpCur / 500) * 100));
+        el.innerHTML = `
+          <div class="max-w-lg mx-auto space-y-4">
+            <div class="glass rounded-3xl p-6 border border-purple-400/40 shadow-2xl space-y-5">
+              <div class="flex items-center gap-4">
+                <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-400 via-cyan-400 to-indigo-500 flex items-center justify-center text-slate-950 font-black text-2xl shadow-lg">${initials}</div>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <h2 class="text-xl font-black text-white truncate">${u.username}</h2>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${u.isGuest ? 'bg-indigo-500/25 text-indigo-300 border border-indigo-400/40' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40'}">${u.isGuest ? '🎮 Visitante Free' : '✅ Conta +18 Verificada'}</span>
+                  </div>
+                  <p class="text-xs text-purple-300 truncate mt-0.5">${u.isGuest ? 'Jogando sem cadastro (0 PC)' : (u.fullName || u.username)}</p>
+                  <div class="mt-2">
+                    <div class="flex justify-between text-[10px] font-bold text-purple-200 mb-1"><span>Nível ${u.level || 1}</span><span>${xpCur} / 500 XP</span></div>
+                    <div class="w-full h-2 bg-purple-950 rounded-full overflow-hidden"><div class="h-full bg-gradient-to-r from-amber-400 to-emerald-400" style="width:${Math.max(6, xpPct)}%"></div></div>
+                  </div>
+                </div>
+              </div>
+
+              ${u.isGuest ? `
+                <div class="p-4 rounded-2xl bg-indigo-500/15 border border-indigo-400/40 text-xs text-purple-200 space-y-3">
+                  <p>Você está no <strong>Modo Gratuito</strong>. Crie sua conta grátis (+18) para ganhar <strong>500 PC de boas-vindas</strong> e disputar prêmios reais!</p>
+                  <button id="pf-reg" class="w-full py-3 rounded-2xl neon-btn text-slate-950 font-black text-sm">✨ CRIAR MINHA CONTA (+18)</button>
+                </div>
+              ` : `
+                <div class="grid grid-cols-2 gap-3 text-center">
+                  <div class="p-3.5 rounded-2xl bg-[#0A051A] border border-amber-400/30">
+                    <div class="text-[10px] font-bold text-purple-300 uppercase">Saldo Total</div>
+                    <div class="text-xl font-black text-amber-300 mt-0.5">${u.coins_total || 0} PC</div>
+                  </div>
+                  <div class="p-3.5 rounded-2xl bg-[#0A051A] border border-emerald-400/30">
+                    <div class="text-[10px] font-bold text-purple-300 uppercase">Sacável (Pix)</div>
+                    <div class="text-xl font-black text-emerald-400 mt-0.5">${u.coins_redeemable || 0} PC</div>
+                  </div>
+                  <div class="p-3 rounded-2xl bg-[#0A051A] border border-purple-500/25">
+                    <div class="text-[10px] font-bold text-purple-300 uppercase">Partidas</div>
+                    <div class="text-lg font-black text-white mt-0.5">${u.matches_played || 0}</div>
+                  </div>
+                  <div class="p-3 rounded-2xl bg-[#0A051A] border border-purple-500/25">
+                    <div class="text-[10px] font-bold text-purple-300 uppercase">Vitórias</div>
+                    <div class="text-lg font-black text-cyan-300 mt-0.5">🏆 ${u.wins || 0}</div>
+                  </div>
+                </div>
+
+                <div class="space-y-2 text-xs bg-[#0A051A] p-4 rounded-2xl border border-purple-500/25">
+                  <div class="flex justify-between gap-2"><span class="text-purple-400">E-mail</span><strong class="text-white truncate">${u.email || '—'}</strong></div>
+                  <div class="flex justify-between gap-2"><span class="text-purple-400">CPF</span><strong class="text-white">${u.cpfMasked || 'Verificado'}</strong></div>
+                  <div class="flex justify-between gap-2"><span class="text-purple-400">Usuário</span><strong class="text-emerald-300">@${u.username}</strong></div>
+                </div>
+              `}
+
+              <div class="grid grid-cols-2 gap-2 text-xs">
+                <button id="pf-wallet" class="py-3 rounded-2xl bg-purple-950/90 border border-amber-400/40 font-black text-amber-300 active:scale-95">💰 Carteira / Pix</button>
+                <button id="pf-share" class="py-3 rounded-2xl bg-purple-950/90 border border-cyan-400/40 font-black text-cyan-300 active:scale-95">📲 Copiar Link</button>
+              </div>
+
+              <button id="pf-logout" class="w-full py-3.5 rounded-2xl bg-rose-600/90 hover:bg-rose-500 text-white font-black text-sm shadow-lg active:scale-95 transition-transform">
+                🚪 SAIR DA CONTA (DESLOGAR)
+              </button>
+            </div>
+          </div>`;
+        if (document.getElementById('pf-reg')) document.getElementById('pf-reg').onclick = () => { doLogout('register'); };
+        document.getElementById('pf-wallet').onclick = () => { S.view = 'wallet'; loadWallet(); };
+        document.getElementById('pf-share').onclick = async () => {
+          const shareUrl = window.location.origin;
+          try { await navigator.clipboard.writeText(shareUrl); toast('Link copiado! Cole no WhatsApp para convidar amigos.', 'success'); }
+          catch { toast('Link do app: ' + shareUrl, 'info'); }
+        };
+        document.getElementById('pf-logout').onclick = () => doLogout('login');
       } else if (S.view === 'wallet' && S.user.isGuest) {
         el.innerHTML = `<div class="max-w-md mx-auto glass rounded-3xl p-7 text-center space-y-4 border border-amber-400/40">
           <div class="text-4xl">🎮</div>
@@ -777,6 +851,22 @@
       S.view = b.dataset.tab;
       if (S.view === 'wallet') loadWallet(); else if (S.view === 'ranking') loadLb(); else if (S.view === 'chat') openChatChannel(S.chatId || 'global'); else render();
     });
+    async function doLogout(targetView = 'login') {
+      try {
+        if (S.room && S.view === 'waiting') socket.emit('room:leave', { roomId: S.room.roomId, userId: S.user?.id });
+        const tok = localStorage.getItem('pmq_token');
+        if (tok) {
+          fetch('/api/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: tok }) }).catch(() => {});
+          localStorage.removeItem('pmq_token');
+        }
+      } catch (_) {}
+      if (waitTickTimer) { clearInterval(waitTickTimer); waitTickTimer = null; }
+      S.user = null; S.room = null; S.q = null; S.rev = null; S.res = null; S.view = targetView;
+      try { Music.player.pause(); if (Music.voiceAudio) Music.voiceAudio.pause(); } catch (_) {}
+      render();
+      toast('Você saiu da sua conta com segurança.', 'info');
+    }
+    document.getElementById('btn-profile').onclick = () => { if (S.user) { S.view = 'profile'; render(); } };
     document.getElementById('nav-home').onclick = () => { if (S.user) { S.view = 'lobby'; render(); } };
     document.getElementById('btn-music').onclick = () => Music.toggle();
     document.getElementById('btn-next-song').onclick = () => Music.next();
