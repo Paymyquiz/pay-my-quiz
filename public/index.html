@@ -35,16 +35,17 @@
     .noselect { user-select: none; -webkit-user-select: none; }
     ::-webkit-scrollbar { width: 5px; height: 5px; }
     ::-webkit-scrollbar-thumb { background: #4C1D95; border-radius: 999px; }
-      .frame-default { border: 3px solid #34d399; box-shadow: 0 0 12px rgba(52,211,153,.55); }
-    .frame-gold { border: 3px solid #fbbf24; box-shadow: 0 0 16px rgba(251,191,36,.8); }
-    .frame-fire { border: 3px solid #f97316; box-shadow: 0 0 16px rgba(239,68,68,.8); }
-    .frame-cyber { border: 3px solid #e879f9; box-shadow: 0 0 16px rgba(192,38,211,.8); }
-    .frame-diamond { border: 3px solid #38bdf8; box-shadow: 0 0 16px rgba(56,189,248,.85); }
-    .frame-emerald { border: 3px solid #10b981; box-shadow: 0 0 18px rgba(16,185,129,.9), inset 0 0 8px rgba(251,191,36,.5); }
+      .frame-default { border: 4px solid #34d399; box-shadow: 0 0 12px rgba(52,211,153,.55); }
+    .frame-gold { border: 4px solid #fbbf24; box-shadow: 0 0 16px rgba(251,191,36,.8); }
+    .frame-fire { border: 4px solid #f97316; box-shadow: 0 0 16px rgba(239,68,68,.8); }
+    .frame-cyber { border: 4px solid #e879f9; box-shadow: 0 0 16px rgba(192,38,211,.8); }
+    .frame-diamond { border: 4px solid #38bdf8; box-shadow: 0 0 16px rgba(56,189,248,.85); }
+    .frame-emerald { border: 4px solid #10b981; box-shadow: 0 0 18px rgba(16,185,129,.9), inset 0 0 8px rgba(251,191,36,.5); }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
   <div id="toasts" class="fixed top-4 right-4 left-4 sm:left-auto z-50 flex flex-col gap-2 sm:max-w-sm pointer-events-none"></div>
+  <div id="player-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"></div>
 
   <!-- Top App Header -->
   <header class="sticky top-0 z-40 border-b border-purple-500/20 bg-[#090418]/90 backdrop-blur-md">
@@ -234,6 +235,62 @@
       if (u?.avatarUrl) return `<img src="${u.avatarUrl}" alt="Avatar" class="${sizeCls} rounded-2xl object-cover ${f}" />`;
       return `<div class="${sizeCls} rounded-2xl bg-gradient-to-br from-emerald-400 via-cyan-400 to-indigo-500 flex items-center justify-center text-slate-950 font-black ${f}">${ini}</div>`;
     }
+
+    window.closePlayerModal = function() {
+      const m = document.getElementById('player-modal');
+      if (m) { m.classList.add('hidden'); m.innerHTML = ''; }
+    };
+
+    window.openPlayerModal = async function(userId, fallbackName = 'Jogador') {
+      if (!userId) return;
+      const m = document.getElementById('player-modal');
+      if (!m) return;
+      m.classList.remove('hidden');
+      m.innerHTML = `<div class="glass rounded-3xl p-6 max-w-sm w-full text-center border border-purple-400/50"><p class="text-xs text-purple-200 font-bold">Carregando ficha de ${fallbackName}...</p></div>`;
+      m.onclick = (ev) => { if (ev.target === m) window.closePlayerModal(); };
+      try {
+        const res = await fetch('/api/player/' + encodeURIComponent(userId)).then(x => x.json());
+        if (!res.ok || !res.player) {
+          m.innerHTML = `<div class="glass rounded-3xl p-6 max-w-sm w-full text-center space-y-3 border border-rose-400/40"><p class="text-xs text-rose-300 font-bold">Ficha indisponível.</p><button onclick="closePlayerModal()" class="px-5 py-2 rounded-xl bg-purple-900 text-white text-xs font-black">Fechar</button></div>`;
+          return;
+        }
+        const p = res.player;
+        const rankTxt = p.globalRank ? `#${p.globalRank}` : (p.isBot ? 'Bot' : '—');
+        m.innerHTML = `
+          <div class="glass rounded-3xl p-6 max-w-sm w-full border border-amber-400/50 shadow-2xl space-y-4 text-center relative">
+            <button onclick="closePlayerModal()" class="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-purple-950 border border-purple-400/40 text-purple-200 font-black text-xs">✕</button>
+            <div class="flex flex-col items-center gap-2 pt-1">
+              ${avatarHtml(p, 'w-24 h-24 text-3xl')}
+              <h3 class="text-xl font-black text-white mt-1">${p.username}</h3>
+              <div class="flex items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-black">⭐ Nível ${p.level}</span>
+                <span class="px-2.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-black">🏅 Rank Geral: ${rankTxt}</span>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2 text-center">
+              <div class="p-2.5 rounded-2xl bg-[#0A051A] border border-emerald-400/30">
+                <div class="text-[9px] text-purple-300 font-bold uppercase">Acertos</div>
+                <div class="text-lg font-black text-emerald-400">✅ ${p.totalCorrect}</div>
+              </div>
+              <div class="p-2.5 rounded-2xl bg-[#0A051A] border border-amber-400/30">
+                <div class="text-[9px] text-purple-300 font-bold uppercase">Campeão</div>
+                <div class="text-lg font-black text-amber-300">🏆 ${p.wins}x</div>
+              </div>
+              <div class="p-2.5 rounded-2xl bg-[#0A051A] border border-purple-500/30">
+                <div class="text-[9px] text-purple-300 font-bold uppercase">Partidas</div>
+                <div class="text-lg font-black text-white">${p.matchesPlayed}</div>
+              </div>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-gradient-to-r from-indigo-950/90 to-purple-950/90 border border-cyan-400/40 text-left">
+              <div class="text-[10px] font-bold text-cyan-300 uppercase">🎯 Melhor Sala / Especialidade</div>
+              <div class="text-sm font-black text-white mt-0.5">${p.bestCategory} ${p.bestCategoryHits > 0 ? `<span class="text-xs text-emerald-400">(${p.bestCategoryHits} acertos)</span>` : ''}</div>
+            </div>
+            <button onclick="closePlayerModal()" class="w-full py-3 rounded-2xl neon-btn text-slate-950 font-black text-xs">FECHAR FICHA</button>
+          </div>`;
+      } catch (_) {
+        window.closePlayerModal();
+      }
+    };
     const S = { view:'login', user:null, ledger:[], categories:[], cat:'Todas', rooms:[], room:null, q:null, ans:null, rev:null, pod:null, lb:[], tInt:null, ms:0, streak:0, chatId:'global', chatName:'Chat Global', chatMsgs:[], chatList:[], authTab:'login' };
 
     function toast(msg, type='info') {
@@ -634,7 +691,7 @@
               </div>
             `)}
             <p class="text-xs text-purple-200/80">${r.qCount} perguntas • Prêmio atual: <strong class="text-emerald-400">${curPrize} PC</strong> ${curPrize < r.economy.netPrizePC ? `(até ${r.economy.netPrizePC} PC lotada)` : ''}</p>
-            <div class="grid grid-cols-2 gap-2 text-left max-h-48 overflow-y-auto">${r.players.map(p=>`<div class="p-2 rounded-xl bg-purple-950/70 border border-emerald-400/30 text-xs font-bold text-emerald-300 flex items-center gap-2">${avatarHtml(p, 'w-7 h-7 text-[10px]')}<span class="truncate">${p.username}</span></div>`).join('')}</div>
+            <div class="grid grid-cols-2 gap-2.5 text-left max-h-60 overflow-y-auto">${r.players.map(p=>`<button type="button" onclick="openPlayerModal('${p.userId}','${String(p.username||'').replace(/'/g,'')}')" class="p-2.5 rounded-2xl bg-purple-950/80 border border-emerald-400/35 hover:border-amber-400/70 text-xs font-bold text-emerald-200 flex items-center gap-2.5 active:scale-95 transition-transform text-left">${avatarHtml(p, 'w-12 h-12 text-sm shrink-0')}<div class="min-w-0 flex-1"><div class="truncate text-white font-black">${p.username}</div><div class="text-[10px] text-amber-300/90 font-semibold">👆 Ver perfil</div></div></button>`).join('')}</div>
             <div class="flex flex-wrap justify-center gap-2 pt-2">
               <button id="blv" class="px-4 py-2.5 rounded-2xl bg-purple-950 border border-purple-500/40 text-xs font-bold text-purple-200">Sair e Estornar</button>
               ${isCreator && (r.totalJoined || r.players.length) >= 2 ? `<button id="bsnow" class="px-4 py-2.5 rounded-2xl neon-btn text-slate-950 text-xs font-black shadow-lg">🚀 Iniciar Agora</button>` : ''}
@@ -708,7 +765,7 @@
             <div class="glass rounded-3xl p-6 border border-purple-400/40 shadow-2xl space-y-5">
               <div class="flex items-center gap-4">
                 <div class="relative shrink-0">
-                  <div id="pf-av-wrap">${avatarHtml(u, 'w-16 h-16 text-2xl')}</div>
+                  <div id="pf-av-wrap">${avatarHtml(u, 'w-24 h-24 text-3xl')}</div>
                   ${!u.isGuest ? `<label for="pf-photo-in" class="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center text-xs font-black shadow-lg cursor-pointer">📷</label><input id="pf-photo-in" type="file" accept="image/*" class="hidden" />` : ''}
                 </div>
                 <div class="flex-1 min-w-0">
