@@ -1275,7 +1275,7 @@ function sendQ(room) {
       applyAns(room, bot.userId, chosen, d);
     }, d);
   });
-  room.timer = setTimeout(() => revealQ(room), room.timePerQ * 1000 + 250);
+  room.timer = setTimeout(() => revealQ(room), (room.currentQSec || room.timePerQ) * 1000 + 250);
 }
 
 function applyAns(room, userId, idx, ms) {
@@ -2186,5 +2186,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.14 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.15 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
