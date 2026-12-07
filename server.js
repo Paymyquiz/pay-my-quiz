@@ -497,32 +497,32 @@ const THEME_STYLES = {
 
 // 25 Salas Oficiais (Mínimo 10 jog. nas competitivas + Mega Arena 100P + Gratuitas 5 PC)
 const OFFICIAL_TEMPLATES = [
-  { baseId:'mega-100', name:'MEGA ARENA BATTLE ROYALE', category:'Aleatório (Todos os Temas)', entryPC:10, maxPlayers:100, qCount:15, timePerQ:10, featured:true, scheduleWindows:[[11,13],[18,20]] },
-  { baseId:'mega-vip-100', name:'MEGA ARENA VIP 50 PC', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:100, qCount:15, timePerQ:10, featured:true, scheduleWindows:[[11,13],[18,20]] },
-  { baseId:'pro-20', name:'Torneio Mestres Pro', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:20, qCount:15, timePerQ:10, featured:true },
-  { baseId:'free-1', name:'Arena Gratuita — Aquecimento', category:'Aleatório (Todos os Temas)', entryPC:0, maxPlayers:10, qCount:10, timePerQ:11, featured:false },
-  { baseId:'cg-10', name:'Arena Conhecimentos Gerais', category:'Conhecimentos Gerais', entryPC:10, maxPlayers:10, qCount:10, timePerQ:9 },
-  { baseId:'enem-10', name:'Desafio ENEM & Concursos', category:'ENEM & Concursos', entryPC:10, maxPlayers:10, qCount:12, timePerQ:10 },
-  { baseId:'fut-10', name:'Copa Futebol & Esportes', category:'Futebol & Esportes', entryPC:10, maxPlayers:10, qCount:10, timePerQ:8 },
-  { baseId:'pop-10', name:'Arena Geek & Games', category:'Cultura Pop & Games', entryPC:10, maxPlayers:10, qCount:10, timePerQ:9 },
-  { baseId:'fin-10', name:'Liga Finanças & Negócios', category:'Finanças & Negócios', entryPC:20, maxPlayers:10, qCount:12, timePerQ:10 },
-  { baseId:'tech-10', name:'Desafio Tecnologia & IA', category:'Tecnologia & IA', entryPC:20, maxPlayers:10, qCount:12, timePerQ:10 },
-  { baseId:'hist-10', name:'Mestres da História', category:'História & Geografia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:10 },
-  { baseId:'port-10', name:'Português & Literatura', category:'Português & Literatura', entryPC:10, maxPlayers:10, qCount:10, timePerQ:10 },
-  { baseId:'cien-10', name:'Ciência & Natureza', category:'Ciência & Natureza', entryPC:10, maxPlayers:10, qCount:10, timePerQ:10 },
-  { baseId:'saude-10', name:'Saúde & Corpo Humano', category:'Saúde & Corpo Humano', entryPC:10, maxPlayers:10, qCount:10, timePerQ:10 },
-  { baseId:'dir-10', name:'Tribunal Direito & Cidadania', category:'Direito & Cidadania', entryPC:20, maxPlayers:10, qCount:12, timePerQ:10 },
-  { baseId:'log-10', name:'Lógica & Matemática', category:'Lógica & Matemática', entryPC:20, maxPlayers:10, qCount:12, timePerQ:10 },
-  { baseId:'cine-10', name:'Cinema & Séries', category:'Cinema & Séries', entryPC:10, maxPlayers:10, qCount:10, timePerQ:9 },
-  { baseId:'mus-10', name:'Música & Artes', category:'Música & Artes', entryPC:10, maxPlayers:10, qCount:10, timePerQ:9 },
-  { baseId:'cur-10', name:'Curiosidades do Mundo', category:'Curiosidades do Mundo', entryPC:10, maxPlayers:10, qCount:10, timePerQ:9 },
-  { baseId:'gast-10', name:'Master Gastronomia', category:'Gastronomia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:9 },
-  { baseId:'mito-10', name:'Mitologia & Fantasia', category:'Mitologia & Fantasia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:9 },
-  { baseId:'astro-10', name:'Astronomia & Espaço', category:'Astronomia & Espaço', entryPC:10, maxPlayers:10, qCount:10, timePerQ:10 },
-  { baseId:'emp-10', name:'Empreendedorismo Pro', category:'Empreendedorismo', entryPC:20, maxPlayers:15, qCount:12, timePerQ:10 },
-  { baseId:'bra-10', name:'Atualidades & Brasil', category:'Atualidades & Brasil', entryPC:10, maxPlayers:10, qCount:10, timePerQ:9 },
-  { baseId:'mix-15', name:'Super Arena Aleatória 15P', category:'Aleatório (Todos os Temas)', entryPC:20, maxPlayers:15, qCount:12, timePerQ:9 },
-  { baseId:'mix-30', name:'Grande Torneio 30P', category:'Aleatório (Todos os Temas)', entryPC:20, maxPlayers:30, qCount:15, timePerQ:9 }
+  { baseId:'mega-100', name:'MEGA ARENA BATTLE ROYALE', category:'Aleatório (Todos os Temas)', entryPC:10, maxPlayers:100, qCount:15, timePerQ:12, featured:true, scheduleWindows:[[11,13],[18,20]] },
+  { baseId:'mega-vip-100', name:'MEGA ARENA VIP 50 PC', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:100, qCount:15, timePerQ:12, featured:true, scheduleWindows:[[11,13],[18,20]] },
+  { baseId:'pro-20', name:'Torneio Mestres Pro', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:20, qCount:15, timePerQ:12, featured:true },
+  { baseId:'free-1', name:'Arena Gratuita — Aquecimento', category:'Aleatório (Todos os Temas)', entryPC:0, maxPlayers:10, qCount:10, timePerQ:12, featured:false },
+  { baseId:'cg-10', name:'Arena Conhecimentos Gerais', category:'Conhecimentos Gerais', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'enem-10', name:'Desafio ENEM & Concursos', category:'ENEM & Concursos', entryPC:10, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'fut-10', name:'Copa Futebol & Esportes', category:'Futebol & Esportes', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'pop-10', name:'Arena Geek & Games', category:'Cultura Pop & Games', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'fin-10', name:'Liga Finanças & Negócios', category:'Finanças & Negócios', entryPC:20, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'tech-10', name:'Desafio Tecnologia & IA', category:'Tecnologia & IA', entryPC:20, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'hist-10', name:'Mestres da História', category:'História & Geografia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'port-10', name:'Português & Literatura', category:'Português & Literatura', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'cien-10', name:'Ciência & Natureza', category:'Ciência & Natureza', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'saude-10', name:'Saúde & Corpo Humano', category:'Saúde & Corpo Humano', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'dir-10', name:'Tribunal Direito & Cidadania', category:'Direito & Cidadania', entryPC:20, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'log-10', name:'Lógica & Matemática', category:'Lógica & Matemática', entryPC:20, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'cine-10', name:'Cinema & Séries', category:'Cinema & Séries', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'mus-10', name:'Música & Artes', category:'Música & Artes', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'cur-10', name:'Curiosidades do Mundo', category:'Curiosidades do Mundo', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'gast-10', name:'Master Gastronomia', category:'Gastronomia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'mito-10', name:'Mitologia & Fantasia', category:'Mitologia & Fantasia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'astro-10', name:'Astronomia & Espaço', category:'Astronomia & Espaço', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'emp-10', name:'Empreendedorismo Pro', category:'Empreendedorismo', entryPC:20, maxPlayers:15, qCount:12, timePerQ:12 },
+  { baseId:'bra-10', name:'Atualidades & Brasil', category:'Atualidades & Brasil', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'mix-15', name:'Super Arena Aleatória 15P', category:'Aleatório (Todos os Temas)', entryPC:20, maxPlayers:15, qCount:12, timePerQ:12 },
+  { baseId:'mix-30', name:'Grande Torneio 30P', category:'Aleatório (Todos os Temas)', entryPC:20, maxPlayers:30, qCount:15, timePerQ:12 }
 ];
 
 const usersByName = new Map();
@@ -867,7 +867,7 @@ async function generateAIQuestionsBatch(category) {
     const avoidBlock = existingPrompts.length
       ? `\nPROIBIDO repetir ou reformular qualquer uma destas perguntas já existentes:\n- ${existingPrompts.join('\n- ')}`
       : '';
-    const promptText = `Crie exatamente 15 perguntas INÉDITAS, criativas, variadas e factualmente corretas de múltipla escolha em português do Brasil sobre o tema "${targetCat}" para um quiz competitivo.\nExplore especialmente estes subtemas variados: ${subs.join(', ')}.\nVarie o nível (fácil, médio e desafiador) e evite perguntas clichês repetitivas.${avoidBlock}\nRetorne APENAS um array JSON válido no formato: [{"p":"Enunciado claro e objetivo?","o":["Resposta Correta","Errada plausível 1","Errada plausível 2","Errada plausível 3"],"e":"Explicação curta em 1 frase."}].\nREGRAS: A alternativa correta DEVE ser sempre o índice 0 de "o", e as 4 opções devem ser distintas.`;
+    const promptText = `Crie exatamente 15 perguntas INÉDITAS, criativas, variadas e factualmente corretas de múltipla escolha em português do Brasil sobre o tema "${targetCat}" para um quiz competitivo.\nExplore especialmente estes subtemas variados: ${subs.join(', ')}.\nVarie o nível (fácil, médio e desafiador) e evite perguntas clichês repetitivas.${avoidBlock}\nRetorne APENAS um array JSON válido no formato: [{"p":"Enunciado claro e objetivo?","o":["Resposta Correta","Errada plausível 1","Errada plausível 2","Errada plausível 3"],"e":"Explicação curta em 1 frase."}].\nREGRAS: Enunciados curtos e diretos (máx. 110 caracteres) e alternativas enxutas (máx. 45 caracteres cada) para leitura rápida no celular. A alternativa correta DEVE ser sempre o índice 0 de "o", e as 4 opções devem ser distintas.`;
 
     const items = await callGeminiJSON(apiKey, promptText);
     const existingNorm = new Set(STATIC_QS.map(x => normPrompt(x.p)));
@@ -1243,14 +1243,24 @@ function startMatch(room) {
     sendQ(room);
   }
 }
+function calcQuestionSeconds(q, baseSec) {
+  const totalChars = String(q.prompt || '').length + (q.options || []).reduce((s, o) => s + String(o || '').length, 0);
+  const base = Math.max(12, Number(baseSec) || 12);
+  if (totalChars >= 210) return Math.min(18, base + 6);
+  if (totalChars >= 130) return Math.min(16, base + 3);
+  return base;
+}
+
 function sendQ(room) {
   if (room.timer) clearTimeout(room.timer);
   const q = room.questions[room.currentQIndex];
   if (!q) return finishMatch(room);
+  const qSec = calcQuestionSeconds(q, room.timePerQ);
+  room.currentQSec = qSec;
   room.questionStartTs = Date.now();
   room.players.forEach(p => { p.answeredCurrent = false; p.lastDelta = 0; });
   const board = compactBoard(sortBoard(room));
-  const qPayload = { roomId: room.id, index: room.currentQIndex, total: room.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: room.timePerQ, board };
+  const qPayload = { roomId: room.id, index: room.currentQIndex, total: room.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: qSec, board };
   io.to(room.id).emit('match:question', qPayload);
   room.players.filter(p => !p.isBot && p.socketId).forEach(p => {
     const sk = io.sockets.sockets.get(p.socketId);
@@ -1258,7 +1268,7 @@ function sendQ(room) {
   });
 
   room.players.filter(p => p.isBot).forEach(bot => {
-    const d = Math.floor(1500 + Math.random() * ((room.timePerQ - 2) * 1000));
+    const d = Math.floor(1500 + Math.random() * (((room.currentQSec || room.timePerQ) - 3) * 1000));
     setTimeout(() => {
       if (room.status !== 'IN_PROGRESS' || room.questions[room.currentQIndex] !== q) return;
       const chosen = Math.random() < 0.70 ? q.correctIndex : (q.correctIndex + 1) % 4;
@@ -1287,7 +1297,7 @@ function applyAns(room, userId, idx, ms) {
         uStat.categoryStats[catKey] = (uStat.categoryStats[catKey] || 0) + 1;
       }
     }
-    const pts = 1000 + Math.round(Math.max(0, 1 - ms / (room.timePerQ * 1000)) * 400) + (p.streak > 1 ? 150 : 0);
+    const pts = 1000 + Math.round(Math.max(0, 1 - ms / ((room.currentQSec || room.timePerQ) * 1000)) * 400) + (p.streak > 1 ? 150 : 0);
     p.score += pts; p.lastDelta = pts;
   } else {
     p.streak = 0; p.score = Math.max(0, p.score - 200); p.lastDelta = -200;
@@ -1867,7 +1877,7 @@ io.on('connection', socket => {
         if (disconnectTimers.has(k)) { clearTimeout(disconnectTimers.get(k)); disconnectTimers.delete(k); }
         if (r.status === 'IN_PROGRESS' && r.questions[r.currentQIndex]) {
           const q = r.questions[r.currentQIndex];
-          socket.emit('match:question', { roomId: r.id, index: r.currentQIndex, total: r.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: r.timePerQ, board: compactBoard(sortBoard(r)) });
+          socket.emit('match:question', { roomId: r.id, index: r.currentQIndex, total: r.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: r.currentQSec || r.timePerQ, board: compactBoard(sortBoard(r)) });
         } else if (r.status === 'WAITING' || r.status === 'COUNTDOWN') {
           socket.emit('room:state', roomStatePayload(r));
         }
@@ -2057,7 +2067,7 @@ io.on('connection', socket => {
     socket.join(r.id);
     if (r.status === 'IN_PROGRESS' && r.questions[r.currentQIndex]) {
       const q = r.questions[r.currentQIndex];
-      socket.emit('match:question', { roomId: r.id, index: r.currentQIndex, total: r.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: r.timePerQ, board: compactBoard(sortBoard(r)) });
+      socket.emit('match:question', { roomId: r.id, index: r.currentQIndex, total: r.questions.length, category: q.category, prompt: q.prompt, options: q.options, timePerQ: r.currentQSec || r.timePerQ, board: compactBoard(sortBoard(r)) });
     }
   });
 
@@ -2176,5 +2186,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.13 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.14 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
