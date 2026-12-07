@@ -1445,6 +1445,15 @@ app.post('/api/daily-bonus', (req, res) => {
   res.json({ user: u, ledger: ledgerByUser.get(u.id) || [] });
 });
 
+app.post('/api/auth/logout', (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  if (token) {
+    sessions.delete(token);
+    if (pgPool) pgPool.query('DELETE FROM pmq_sessions WHERE token = $1', [token]).catch(() => {});
+  }
+  res.json({ ok: true });
+});
+
 app.get('/api/wallet/:id', (req, res) => {
   const u = usersById.get(req.params.id);
   if (!u) return res.status(404).json({ error: 'Usuário não encontrado.' });
@@ -1776,6 +1785,7 @@ io.on('connection', socket => {
     if (uid) socket.data.userId = uid;
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'WAITING' || !r.players.length) return;
+    if (r.entryPC > 0) return socket.emit('match:anticheat_alert', { severity: 'warning', message: 'Salas com PayCoins são apenas entre jogadores reais (bots só nas salas gratuitas).' });
     socket.join(r.id);
     socket.data.roomId = r.id;
     const me = r.players.find(p => p.userId === uid);
@@ -1885,5 +1895,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.4 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.6 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
