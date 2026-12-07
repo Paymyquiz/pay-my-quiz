@@ -313,7 +313,7 @@
       render();
     });
 
-    socket.on('match:finished', d => {
+    socket.on('match:finished', d => { Music.welcomedRoom = null;
       if (S.tInt) clearInterval(S.tInt);
       S.pod = d; S.room = null; S.view = 'podium'; S.streak = 0; Music.playTrack('lobby'); render();
       if (d.wonPC > 0 && !d.disqualified) { SFX.win(); if (window.confetti) confetti({ particleCount: 110, spread: 80, origin: { y: 0.6 } }); }
@@ -624,7 +624,7 @@
           updWcd();
           waitTickTimer = setInterval(updWcd, 500);
         }
-        document.getElementById('blv').onclick = () => { if (waitTickTimer) { clearInterval(waitTickTimer); waitTickTimer = null; } socket.emit('room:leave', { roomId: r.roomId, userId: S.user?.id }); S.room = null; S.view = 'lobby'; render(); };
+        document.getElementById('blv').onclick = () => { if (waitTickTimer) { clearInterval(waitTickTimer); waitTickTimer = null; } Music.welcomedRoom = null; socket.emit('room:leave', { roomId: r.roomId, userId: S.user?.id }); S.room = null; S.view = 'lobby'; render(); };
         if (document.getElementById('bsnow')) document.getElementById('bsnow').onclick = () => socket.emit('room:start_now', { roomId: r.roomId, userId: S.user?.id }, res => { if (res && !res.ok) toast(res.error, 'warning'); });
         if (document.getElementById('bfb')) document.getElementById('bfb').onclick = () => { socket.emit('room:fill_bots', { roomId: r.roomId, userId: S.user?.id }); setTimeout(() => { if (S.view === 'waiting') socket.emit('room:sync', { roomId: r.roomId, userId: S.user?.id }); }, 2800); };
       } else if (S.view === 'arena') {
@@ -728,6 +728,17 @@
                 <button id="pf-share" class="py-3 rounded-2xl bg-purple-950/90 border border-cyan-400/40 font-black text-cyan-300 active:scale-95">📲 Copiar Link</button>
               </div>
 
+              ${(!u.isGuest && (String(u.email || '').toLowerCase() === 'ciarobroun@gmail.com' || String(u.username || '').toUpperCase() === 'CIAROBROUN')) ? `
+              <div id="pf-bank" class="p-3.5 rounded-2xl bg-[#0A051A] border border-amber-400/40 text-xs space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="font-bold text-amber-300">👑 Painel ADM — Banco IA</span>
+                  <span id="pf-bank-cnt" class="font-black text-emerald-400">Carregando...</span>
+                </div>
+                <div id="pf-bank-st" class="text-[11px] text-purple-300/80">Verificando IA Gemini...</div>
+                <button id="pf-gen-ai" class="w-full py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 font-black text-[11px] active:scale-95">⚡ Testar IA (+15 Perguntas)</button>
+              </div>
+              ` : ''}
+
               <button id="pf-logout" class="w-full py-3.5 rounded-2xl bg-rose-600/90 hover:bg-rose-500 text-white font-black text-sm shadow-lg active:scale-95 transition-transform">
                 🚪 SAIR DA CONTA (DESLOGAR)
               </button>
@@ -741,6 +752,30 @@
           catch { toast('Link do app: ' + shareUrl, 'info'); }
         };
         document.getElementById('pf-logout').onclick = () => doLogout('login');
+        const loadBankSt = async () => {
+          if (!document.getElementById('pf-bank')) return;
+          try {
+            const tok = localStorage.getItem('pmq_token') || '';
+            const br = await fetch('/api/bank-status', { headers: { 'x-session-token': tok } }).then(x => x.json());
+            const elC = document.getElementById('pf-bank-cnt'), elS = document.getElementById('pf-bank-st');
+            if (elC) elC.textContent = `${br.totalQuestions} perguntas (${br.aiCount} IA)`;
+            if (elS) elS.textContent = br.geminiConfigured
+              ? (br.lastAIStatus?.ok ? `✅ IA Gemini Ativa • Último lote: ${br.lastAIStatus.msg}` : `⚠️ IA Gemini: ${br.lastAIStatus?.msg || 'Aguardando'}`)
+              : '⚠️ GEMINI_API_KEY não configurada no Render';
+          } catch (_) {}
+        };
+        loadBankSt();
+        const bga = document.getElementById('pf-gen-ai');
+        if (bga) bga.onclick = async () => {
+          bga.textContent = '⏳ Gerando +15 perguntas inéditas...'; bga.disabled = true;
+          try {
+            const tok = localStorage.getItem('pmq_token') || ''; const res = await fetch('/api/bank-generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-session-token': tok }, body: JSON.stringify({}) }).then(x => x.json());
+            if (res.ok) toast(`+${res.added} perguntas inéditas salvas no Supabase! Total: ${res.totalQuestions}`, 'success');
+            else toast('IA Gemini: ' + (res.lastAIStatus?.msg || res.error || 'tente novamente'), 'warning');
+          } catch (_) { toast('Erro ao chamar IA.', 'danger'); }
+          bga.textContent = '⚡ Gerar +15 Perguntas Inéditas Agora'; bga.disabled = false;
+          loadBankSt();
+        };
       } else if (S.view === 'wallet' && S.user.isGuest) {
         el.innerHTML = `<div class="max-w-md mx-auto glass rounded-3xl p-7 text-center space-y-4 border border-amber-400/40">
           <div class="text-4xl">🎮</div>
@@ -848,7 +883,7 @@
     }
 
     document.querySelectorAll('.btab').forEach(b => b.onclick = () => {
-      S.view = b.dataset.tab;
+      if (b.dataset.tab === 'lobby') Music.welcomedRoom = null; S.view = b.dataset.tab;
       if (S.view === 'wallet') loadWallet(); else if (S.view === 'ranking') loadLb(); else if (S.view === 'chat') openChatChannel(S.chatId || 'global'); else render();
     });
     async function doLogout(targetView = 'login') {
@@ -867,7 +902,7 @@
       toast('Você saiu da sua conta com segurança.', 'info');
     }
     document.getElementById('btn-profile').onclick = () => { if (S.user) { S.view = 'profile'; render(); } };
-    document.getElementById('nav-home').onclick = () => { if (S.user) { S.view = 'lobby'; render(); } };
+    document.getElementById('nav-home').onclick = () => { if (S.user) { Music.welcomedRoom = null; S.view = 'lobby'; render(); } };
     document.getElementById('btn-music').onclick = () => Music.toggle();
     document.getElementById('btn-next-song').onclick = () => Music.next();
     document.getElementById('btn-daily').onclick = async () => {
@@ -894,6 +929,18 @@
       const bm = document.getElementById('boot-msg');
       if (bm) bm.textContent = 'Erro: ' + err.message;
       }
+    })();
+    (function setupAudioUnlock() {
+      const unlock = () => {
+        try {
+          if (Music.enabled && Music.player && Music.player.paused) {
+            Music.playTrack(S.view === 'arena' ? 'arena' : 'lobby');
+          }
+        } catch (_) {}
+      };
+      document.addEventListener('pointerdown', unlock, { passive: true });
+      document.addEventListener('touchstart', unlock, { passive: true });
+      document.addEventListener('click', unlock, { passive: true });
     })();
   </script>
 </body>
