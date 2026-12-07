@@ -7,7 +7,7 @@ const { Server } = require('socket.io');
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 const server = http.createServer(app);
@@ -775,7 +775,7 @@ function pickLowestCountCategory() {
 }
 
 async function callGeminiJSON(apiKey, promptText) {
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-flash-lite'];
   let lastErr = null;
   for (const model of models) {
     try {
@@ -787,7 +787,7 @@ async function callGeminiJSON(apiKey, promptText) {
           generationConfig: { responseMimeType: 'application/json', temperature: 1.0 }
         })
       });
-      if (!resp.ok) { lastErr = new Error(`${model} HTTP ${resp.status}`); continue; }
+      if (!resp.ok) { const et = await resp.text().catch(()=>''); lastErr = new Error(`${model} HTTP ${resp.status}: ${et.slice(0,120)}`); continue; }
       const data = await resp.json();
       let raw = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]').trim();
       raw = raw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
@@ -1287,7 +1287,7 @@ function finishMatch(room) {
 
 // ==================== API REST (AUTENTICAÇÃO REAL + LGPD +18 + CPF) ====================
 function safeUser(u) {
-  return { id: u.id, username: u.username, isGuest: !!u.isGuest, fullName: u.fullName, email: u.email, cpfMasked: u.cpfMasked, coins_total: u.coins_total, coins_redeemable: u.coins_redeemable, wins: u.wins, matches_played: u.matches_played, xp: u.xp, level: u.level, lastDaily: u.lastDaily };
+  return { id: u.id, username: u.username, isGuest: !!u.isGuest, fullName: u.fullName, email: u.email, cpfMasked: u.cpfMasked, coins_total: u.coins_total, coins_redeemable: u.coins_redeemable, wins: u.wins, matches_played: u.matches_played, xp: u.xp, level: u.level, lastDaily: u.lastDaily, avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default' };
 }
 
 function checkRateLimit(ip) {
@@ -1506,7 +1506,7 @@ app.post('/api/admin/set-coins', (req, res) => {
   u.coins_redeemable = Math.min(u.coins_redeemable, amount);
   pushTx(u.id, `👑 Ajuste ADM de Saldo (${amount} PC)`, diff);
   syncUserToDB(u);
-  res.json({ ok: true, user: pubUser(u) });
+  res.json({ ok: true, user: safeUser(u) });
 });
 
 const ALLOWED_FRAMES = new Set(['default', 'gold', 'fire', 'cyber', 'diamond', 'emerald']);
@@ -1549,7 +1549,7 @@ app.post('/api/profile/update', (req, res) => {
   u.frameSkin = newFrame;
   u.avatarUrl = newAvatar;
   syncUserToDB(u);
-  res.json({ ok: true, user: pubUser(u) });
+  res.json({ ok: true, user: safeUser(u) });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -2022,5 +2022,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.9 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v4.10 (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
