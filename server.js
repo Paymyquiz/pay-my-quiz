@@ -1914,7 +1914,7 @@ io.on('connection', socket => {
   });
 
   socket.on('room:play_free_theme', ({ category, userId }, cb) => {
-    const uid = socket.data.userId || userId;
+    const uid = userId || socket.data.userId;
     if (uid) socket.data.userId = uid;
     const u = usersById.get(uid);
     if (!u) return cb && cb({ ok: false, error: 'Sessão inválida.' });
@@ -1973,7 +1973,7 @@ io.on('connection', socket => {
     if (r.players.length >= r.maxPlayers) startMatch(r);
   });
 
-  socket.on('room:create', (p, cb) => { if (!socket.data.userId && p?.userId) socket.data.userId = p.userId;
+  socket.on('room:create', (p, cb) => { if (p?.userId) socket.data.userId = p.userId;
     const u = usersById.get(socket.data.userId);
     const cleanRoomName = String(p?.name || 'Sala Aberta').trim().slice(0, 34);
     if (checkModeration(cleanRoomName).blocked) return cb && cb({ ok: false, error: 'Nome de sala impróprio bloqueado pela moderação.' });
@@ -1996,7 +1996,7 @@ io.on('connection', socket => {
   });
 
   socket.on('room:join', ({ roomId, inviteCode, userId }, cb) => {
-    const uid = socket.data.userId || userId;
+    const uid = userId || socket.data.userId;
     if (uid) socket.data.userId = uid;
     const u = usersById.get(uid);
     let r = roomId ? rooms.get(roomId) : null;
@@ -2077,7 +2077,7 @@ io.on('connection', socket => {
   });
 
   socket.on('room:start_now', ({ roomId, userId }, cb) => {
-    const uid = socket.data.userId || userId;
+    const uid = userId || socket.data.userId;
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Sala não disponível.' });
     if (r.isOfficial) return cb && cb({ ok: false, error: 'Salas oficiais iniciam automaticamente.' });
@@ -2088,7 +2088,7 @@ io.on('connection', socket => {
   });
 
   socket.on('room:leave', ({ roomId, userId }) => {
-    const uid = socket.data.userId || userId;
+    const uid = userId || socket.data.userId;
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'WAITING' || !uid) return;
     socket.leave(r.id);
@@ -2120,7 +2120,7 @@ io.on('connection', socket => {
   });
 
   socket.on('room:sync', ({ roomId, userId }) => {
-    const uid = socket.data.userId || userId;
+    const uid = userId || socket.data.userId;
     if (uid) socket.data.userId = uid;
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r) return;
@@ -2132,7 +2132,7 @@ io.on('connection', socket => {
   });
 
   socket.on('room:fill_bots', ({ roomId, userId }) => {
-    const uid = socket.data.userId || userId;
+    const uid = userId || socket.data.userId;
     if (uid) socket.data.userId = uid;
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'WAITING' || !r.players.length) return;
@@ -2150,10 +2150,14 @@ io.on('connection', socket => {
     startMatch(r);
   });
 
-  socket.on('match:answer', ({ roomId, selectedIndex, userId }) => { if (!socket.data.userId && userId) socket.data.userId = userId;
+  socket.on('match:answer', ({ roomId, selectedIndex, userId }) => {
+    const uid = userId || socket.data.userId;
+    if (uid) socket.data.userId = uid;
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'IN_PROGRESS') return;
-    applyAns(r, socket.data.userId, Number(selectedIndex), Date.now() - r.questionStartTs);
+    const targetPlayer = r.players.find(x => x.userId === uid) || r.players.find(x => x.socketId === socket.id);
+    if (!targetPlayer) return;
+    applyAns(r, targetPlayer.userId, Number(selectedIndex), Date.now() - r.questionStartTs);
   });
 
   socket.on('match:anticheat', ({ roomId, eventType }) => {
@@ -2246,5 +2250,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.2 (Modo Grátis Multiplayer Compartilhado) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.5 (Fix Definitivo Pontuação + Troca de Conta) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
