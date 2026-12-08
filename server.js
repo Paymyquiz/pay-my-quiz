@@ -1135,7 +1135,8 @@ function refundPlayerFromRoom(r, userId, reasonLabel) {
     }
   }
   refreshAutoStartTimer(r, false);
-  io.to(r.id).emit('room:state', roomStatePayload(r));
+  if (r.isFreeFun && r.players.length === 0) rooms.delete(r.id);
+  else io.to(r.id).emit('room:state', roomStatePayload(r));
   io.emit('lobby:update', lobbySnap());
   return true;
 }
@@ -1919,25 +1920,57 @@ io.on('connection', socket => {
     if (!u) return cb && cb({ ok: false, error: 'Sessão inválida.' });
     const cat = CATEGORIES.includes(category) ? category : CATEGORIES[0];
     const style = THEME_STYLES[cat] || THEME_STYLES['Conhecimentos Gerais'];
-    const id = 'free-' + crypto.randomBytes(3).toString('hex');
-    const r = {
-      id, isOfficial: false, isFreeFun: true,
-      name: `Modo Free — ${cat}`, category: cat, entryPC: 0, maxPlayers: 10, qCount: 10, timePerQ: 10,
-      featured: false, grad: style.grad, icon: style.icon, creator: u.username,
-      economy: { grossPC: 0, housePC: 0, netPrizePC: 0, prizes: [] },
-      status: 'WAITING',
-      players: [{ userId: u.id, socketId: socket.id, username: u.username, isBot: false, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] }],
-      questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
-    };
-    rooms.set(id, r);
-    socket.join(id); socket.data.roomId = id;
-    io.to(id).emit('room:state', roomStatePayload(r));
+
+    // Remove o jogador de qualquer outra sala gratuita em espera antes de entrar na nova
+    for (const oldR of rooms.values()) {
+      if (oldR.status === 'WAITING' && oldR.entryPC === 0 && oldR.players.some(p => p.userId === u.id)) {
+        if (oldR.category === cat) {
+          const me = oldR.players.find(p => p.userId === u.id);
+          me.socketId = socket.id;
+          socket.join(oldR.id); socket.data.roomId = oldR.id;
+          socket.emit('room:state', roomStatePayload(oldR));
+          return cb && cb({ ok: true, roomId: oldR.id });
+        }
+        refundPlayerFromRoom(oldR, u.id, 'Troca de sala');
+        if (oldR.isFreeFun && oldR.players.length === 0) rooms.delete(oldR.id);
+      }
+    }
+
+    // PROCURA UMA SALA GRATUITA JÁ ABERTA DO MESMO TEMA PARA TODOS OS AMIGOS JOGAREM JUNTOS!
+    let r = null;
+    for (const cand of rooms.values()) {
+      if (cand.status === 'WAITING' && cand.entryPC === 0 && !cand.isPrivate && cand.category === cat && cand.players.length < cand.maxPlayers) {
+        r = cand;
+        break;
+      }
+    }
+
+    if (!r) {
+      const id = 'free-' + crypto.randomBytes(3).toString('hex');
+      r = {
+        id, isOfficial: false, isFreeFun: true, isPrivate: false,
+        name: `Sala Gratuita — ${cat}`, category: cat, entryPC: 0, maxPlayers: 10, minPlayers: 2,
+        waitInitSec: 0, waitBonusSec: 0, waitCapSec: 0, autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
+        scheduleWindows: null, qCount: 10, timePerQ: 12,
+        featured: false, grad: style.grad, icon: style.icon, creator: u.username, creatorId: u.id,
+        economy: { grossPC: 0, housePC: 0, netPrizePC: 0, prizes: [] },
+        status: 'WAITING', players: [], questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
+      };
+      rooms.set(id, r);
+    }
+
+    r.players.push({ userId: u.id, socketId: socket.id, username: u.username, avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default', isBot: false, paidFromRedeemable: 0, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] });
+    socket.join(r.id); socket.data.roomId = r.id;
+    io.to(r.id).emit('room:state', roomStatePayload(r));
+    io.emit('lobby:update', lobbySnap());
+
     if (process.env.GEMINI_API_KEY) {
       const uSeen = seenByUser.get(u.id) || new Set();
       const left = STATIC_QS.filter(q => (cat === 'Aleatório (Todos os Temas)' || q.c === cat) && !uSeen.has(q.uid)).length;
       if (left < r.qCount + 15) generateAIQuestionsBatch(cat).catch(() => {});
     }
-    if (cb) cb({ ok: true, roomId: id });
+    if (cb) cb({ ok: true, roomId: r.id });
+    if (r.players.length >= r.maxPlayers) startMatch(r);
   });
 
   socket.on('room:create', (p, cb) => { if (!socket.data.userId && p?.userId) socket.data.userId = p.userId;
@@ -2213,5 +2246,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.0 (Visual Pro + Arena do Dia 2x XP) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.2 (Modo Grátis Multiplayer Compartilhado) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
