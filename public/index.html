@@ -80,8 +80,14 @@
         <button id="nav-home" class="flex items-center gap-3 text-left active:scale-95 transition-transform">
           <img src="/icon-512.jpg" alt="Pay My Quiz" class="w-12 h-12 rounded-2xl border-2 border-amber-400/80 shadow-lg gold-glow object-cover shrink-0" />
           <div class="leading-none">
-            <div class="font-black text-2xl sm:text-3xl tracking-tight brand-title">PAY MY QUIZ</div>
-            <div class="text-[11px] font-extrabold text-amber-200/90 tracking-wide mt-0.5">⚡ Quem sabe mais, ganha mais.</div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <div class="font-black text-xl sm:text-3xl tracking-tight brand-title">PAY MY QUIZ</div>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-[10px] font-black text-emerald-300 shadow-sm">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 pulse-live"></span>
+                <span id="top-online-cnt">1 online</span>
+              </span>
+            </div>
+            <div class="text-[10px] sm:text-[11px] font-extrabold text-amber-200/90 tracking-wide mt-0.5">⚡ Quem sabe mais, ganha mais.</div>
           </div>
         </button>
 
@@ -385,7 +391,13 @@
 
     socket.on('connect', () => { if (S.user) socket.emit('auth', { userId: S.user.id }); });
     socket.on('lobby:update', r => { S.rooms = r; if (S.view === 'lobby') render(); });
-    socket.on('online:count', c => { S.onlineCount = Math.max(1, Number(c) || 1); const oc = document.getElementById('hdr-online'); if (oc) oc.textContent = S.onlineCount + ' online agora'; });
+    socket.on('online:count', c => {
+      S.onlineCount = Math.max(1, Number(c) || 1);
+      const tc = document.getElementById('top-online-cnt');
+      if (tc) tc.textContent = S.onlineCount + ' online';
+      const oc = document.getElementById('hdr-online');
+      if (oc) oc.textContent = S.onlineCount + ' online agora';
+    });
     function fireConfetti() {
       const colors = ['#fbbf24','#34d399','#38bdf8','#f472b6','#a78bfa','#fb7185'];
       for (let i = 0; i < 42; i++) {
