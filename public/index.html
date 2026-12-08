@@ -706,9 +706,15 @@
 
             <!-- Compact 2-Column Play Store Room Cards -->
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              ${list.map(r => {
-                const pct = Math.min(100, Math.round((r.currentPlayers / r.maxPlayers) * 100));
-                return `
+              ${(() => {
+                const freeWaitMap = {};
+                S.rooms.filter(x => x.entryPC === 0).forEach(x => {
+                  freeWaitMap[x.category] = (freeWaitMap[x.category] || 0) + (x.currentPlayers || 0);
+                });
+                return list.map(r => {
+                  const waitingNow = S.user.isGuest ? (freeWaitMap[r.category] || 0) : (r.currentPlayers || 0);
+                  const pct = Math.min(100, Math.round((waitingNow / r.maxPlayers) * 100));
+                  return `
                   <article class="glass rounded-2xl overflow-hidden flex flex-col justify-between shadow-xl border ${r.isDailyArena ? 'border-amber-300 gold-glow' : r.featured ? 'border-amber-400/60' : 'border-purple-500/25'}">
                     <div class="bg-gradient-to-r ${r.grad} px-3.5 py-2.5 flex items-center justify-between gap-2">
                       <div class="flex items-center gap-2.5 min-w-0">
@@ -718,12 +724,15 @@
                           <h3 class="font-black text-white text-sm leading-tight truncate">${r.name}</h3>
                         </div>
                       </div>
-                      ${r.isDailyArena ? '<span class="px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[9px] font-black shrink-0">2× XP</span>' : r.featured ? '<span class="px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[9px] font-black shrink-0">🔥 TOP</span>' : ''}
+                      <div class="flex items-center gap-1 shrink-0">
+                        ${waitingNow > 0 ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-400 text-slate-950 text-[10px] font-black shadow-md"><span class="w-1.5 h-1.5 rounded-full bg-slate-950 pulse-live"></span>${waitingNow} aguardando</span>` : ''}
+                        ${r.isDailyArena ? '<span class="px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[9px] font-black">2× XP</span>' : r.featured ? '<span class="px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[9px] font-black">🔥 TOP</span>' : ''}
+                      </div>
                     </div>
                     <div class="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
                       <div class="space-y-1">
                         <div class="flex justify-between text-[11px] font-bold">
-                          <span class="text-emerald-300">👥 ${r.currentPlayers}/${r.maxPlayers} <span class="text-[10px] text-purple-300">(mín. ${r.minPlayers || 4})</span></span>
+                          <span class="${waitingNow > 0 ? 'text-emerald-300 font-black' : 'text-purple-200'}">👥 ${waitingNow}/${r.maxPlayers} aguardando <span class="text-[10px] text-purple-300 font-semibold">(mín. ${r.minPlayers || 4})</span></span>
                           <span class="text-purple-300">❓ ${r.qCount}p • ${r.timePerQ}s+</span>
                         </div>
                         <div class="w-full h-1.5 bg-purple-950 rounded-full overflow-hidden">
@@ -739,8 +748,8 @@
                       ${r.scheduleLabel && r.isOpenNow ? `<div class="text-[10px] font-black text-center py-1 px-2 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">${r.scheduleLabel}</div>` : ''}
 
                       ${S.user.isGuest ? `
-                        <button data-free-cat="${r.category}" class="fbtn w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-fuchsia-500 text-white font-black text-xs active:scale-95">
-                          🎮 JOGAR GRÁTIS (0 PC)
+                        <button data-free-cat="${r.category}" class="fbtn w-full py-2.5 rounded-xl ${waitingNow > 0 ? 'neon-btn text-slate-950' : 'bg-gradient-to-r from-indigo-500 to-fuchsia-500 text-white'} font-black text-xs active:scale-95">
+                          ${waitingNow > 0 ? `🎮 ENTRAR GRÁTIS (${waitingNow} aguardando)` : '🎮 JOGAR GRÁTIS (0 PC)'}
                         </button>
                       ` : (!r.isOpenNow ? `
                         <button data-j="${r.id}" class="jbtn w-full py-2.5 rounded-xl bg-purple-950/90 border border-amber-400/30 text-amber-300 font-black text-[11px]">
@@ -753,7 +762,8 @@
                       `)}
                     </div>
                   </article>`;
-              }).join('') || '<div class="col-span-full text-center py-8 text-xs text-purple-300 font-bold">Nenhuma sala encontrada nesse filtro. Toque em "🔥 Todas" para ver todas as arenas!</div>'}
+                }).join('') || '<div class="col-span-full text-center py-8 text-xs text-purple-300 font-bold">Nenhuma sala encontrada nesse filtro. Toque em "🔥 Todas" para ver todas as arenas!</div>';
+              })()}
             </div>
           </div>`;
         document.querySelectorAll('.qfbtn').forEach(b => b.onclick = () => { S.qf = b.dataset.qf; render(); });
