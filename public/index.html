@@ -898,23 +898,23 @@
                 `).join('')}
               </div>
               ` : ''}
-              <div class="glass rounded-2xl p-3.5 flex justify-between items-center text-xs font-black">
+              <div class="glass rounded-2xl p-3.5 flex justify-between items-center text-xs sm:text-sm font-black">
                 <span class="text-cyan-300">❓ ${q.index+1}/${q.total} • ${q.category}</span>
                 <div class="flex items-center gap-2">
                   ${S.streak >= 2 ? `<span class="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-orange-500 to-rose-500 text-white combo-pop shadow-lg">🔥 ${S.streak}x COMBO</span>` : ''}
-                  <span id="ttxt" class="font-mono text-sm text-emerald-400">${(S.ms/1000).toFixed(1)}s</span>
+                  <span id="ttxt" class="font-mono text-base sm:text-lg font-black text-emerald-400">${(S.ms/1000).toFixed(1)}s</span>
                 </div>
               </div>
-              <div class="w-full h-3 bg-purple-950 rounded-full overflow-hidden border border-purple-500/30"><div id="tbar" class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400" style="width:100%"></div></div>
-              <div class="glass rounded-3xl p-5 sm:p-6 noselect border border-purple-400/30">
-                <h2 class="text-lg sm:text-2xl font-extrabold mb-5 leading-snug">${q.prompt}</h2>
-                <div class="grid gap-2.5">${q.options.map((o,i) => {
+              <div class="w-full h-3.5 bg-purple-950 rounded-full overflow-hidden border border-purple-500/30"><div id="tbar" class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400" style="width:100%"></div></div>
+              <div class="glass rounded-3xl p-5 sm:p-7 noselect border border-purple-400/30">
+                <h2 class="text-xl sm:text-3xl font-black mb-5 leading-snug tracking-tight text-white">${q.prompt}</h2>
+                <div class="grid gap-3">${q.options.map((o,i) => {
                   let c = 'bg-[#13092D] hover:bg-purple-900/80 border-purple-500/35 text-white';
                   if (rev) c = i===rev.correctIndex ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200' : S.ans===i ? 'bg-rose-500/25 border-rose-500 text-rose-200' : 'bg-purple-950/30 border-purple-900/40 text-slate-500';
                   else if (S.ans===i) c = 'bg-cyan-500/25 border-cyan-400 text-cyan-100';
-                  return `<button data-o="${i}" ${S.ans!==null||rev?'disabled':''} class="obtn w-full text-left p-4 rounded-2xl border-2 font-bold flex items-center gap-3 active:scale-[0.98] transition-all ${c}"><span class="w-8 h-8 rounded-xl bg-black/40 text-xs font-black flex items-center justify-center shrink-0">${L[i]}</span><span>${o}</span></button>`;
+                  return `<button data-o="${i}" ${S.ans!==null||rev?'disabled':''} class="obtn w-full text-left p-4 sm:p-5 rounded-2xl border-2 text-base sm:text-lg font-extrabold flex items-center gap-3.5 active:scale-[0.98] transition-all ${c}"><span class="w-9 h-9 rounded-xl bg-black/45 text-sm font-black flex items-center justify-center shrink-0">${L[i]}</span><span class="leading-snug">${o}</span></button>`;
                 }).join('')}</div>
-                ${rev ? `<div class="mt-4 p-3.5 rounded-2xl bg-[#090418] border border-emerald-400/40 text-xs text-purple-100"><strong class="text-emerald-400">💡 Explicação:</strong> ${rev.explanation}</div>` : ''}
+                ${rev ? `<div class="mt-4 p-4 rounded-2xl bg-[#090418] border border-emerald-400/40 text-sm leading-relaxed text-purple-100"><strong class="text-emerald-400">💡 Explicação:</strong> ${rev.explanation}</div>` : ''}
               </div>
             </div>
             <div class="lg:col-span-4 glass rounded-3xl p-4 space-y-2">
