@@ -690,6 +690,22 @@
             </div>
             ` : ''}
 
+            <!-- Card Destaque: MODO ESTUDOS • CONCURSOS, BANCAS & ESCOLAS -->
+            <div class="rounded-3xl bg-gradient-to-r from-blue-900/90 via-indigo-900/90 to-cyan-900/80 p-4 border-2 border-cyan-400/50 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <span class="w-12 h-12 rounded-2xl bg-cyan-400/20 border border-cyan-300/50 flex items-center justify-center text-2xl shrink-0">🎓</span>
+                <div>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950 text-[10px] font-black">NOVO • GRÁTIS</span>
+                    <span class="text-[10px] font-black uppercase text-cyan-200">Concurseiros, ENEM/UECE & Escolas</span>
+                  </div>
+                  <h3 class="text-base sm:text-lg font-black text-white leading-tight mt-0.5">Salas de Estudos por Banca & Apostila IA</h3>
+                  <p class="text-[11px] text-cyan-100/85">CEBRASPE, FGV, FCC, VUNESP, UECE/ENEM, IDECAN + simulado do seu próprio texto!</p>
+                </div>
+              </div>
+              <button id="btn-open-study" class="shrink-0 px-4 py-3 rounded-2xl bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 font-black text-xs shadow-lg active:scale-95 transition-transform">📚 ABRIR ESTUDOS</button>
+            </div>
+
             <!-- Quick Filter Bar (Valor / Tipo) -->
             <div class="flex gap-1.5 overflow-x-auto pb-0.5">
               ${QF_TABS.map(t => `
@@ -766,6 +782,7 @@
               })()}
             </div>
           </div>`;
+        if (document.getElementById('btn-open-study')) document.getElementById('btn-open-study').onclick = () => { S.view = 'study'; render(); };
         document.querySelectorAll('.qfbtn').forEach(b => b.onclick = () => { S.qf = b.dataset.qf; render(); });
         document.querySelectorAll('.cbtn').forEach(b => b.onclick = () => { S.cat = b.dataset.c; render(); });
         document.querySelectorAll('.jbtn').forEach(b => b.onclick = () => {
@@ -780,6 +797,117 @@
           setTimeout(() => { joinLock = false; try { b.disabled = false; } catch(_){} }, 2500);
         });
         document.querySelectorAll('.fbtn').forEach(b => b.onclick = () => socket.emit('room:play_free_theme', { category: b.dataset.freeCat, userId: S.user?.id }, r => { if (r && !r.ok) toast(r.error, 'warning'); }));
+      } else if (S.view === 'study') {
+        const BANCAS = [
+          { name:'CEBRASPE (CESPE)', desc:'PF, PRF, INSS, Tribunais', icon:'⚖️', color:'from-blue-600/30 to-indigo-900/60 border-blue-400/50' },
+          { name:'FGV', desc:'OAB, Tribunais, Fiscais', icon:'🏛️', color:'from-purple-600/30 to-fuchsia-900/60 border-purple-400/50' },
+          { name:'FCC', desc:'TRTs, TREs, TJs, Bancos', icon:'📜', color:'from-cyan-600/30 to-blue-900/60 border-cyan-400/50' },
+          { name:'VUNESP', desc:'Estaduais, PM, Saúde', icon:'🛡️', color:'from-emerald-600/30 to-teal-900/60 border-emerald-400/50' },
+          { name:'UECE & ENEM (Ceará)', desc:'Vestibulares CE e ENEM', icon:'☀️', color:'from-amber-500/30 to-orange-900/60 border-amber-400/50' },
+          { name:'IDECAN & IBFC (CE/NE)', desc:'PMCE, PC-CE, Prefeituras', icon:'🌵', color:'from-rose-600/30 to-pink-900/60 border-rose-400/50' }
+        ];
+        const SUBJS = ['Todas as Matérias','Língua Portuguesa','Direito Constitucional','Direito Administrativo','Raciocínio Lógico & Matemática','Informática & Tecnologia','Atualidades, Brasil & Ceará'];
+        if (!S.studyBanca) S.studyBanca = BANCAS[0].name;
+        if (!S.studySubj) S.studySubj = SUBJS[0];
+        el.innerHTML = `
+          <div class="max-w-3xl mx-auto space-y-4">
+            <div class="flex items-center justify-between">
+              <button id="btn-back-lobby" class="px-3.5 py-2 rounded-xl bg-purple-950/90 border border-purple-500/40 text-xs font-black text-purple-200 active:scale-95">← Voltar às Salas</button>
+              <span class="px-3 py-1 rounded-full bg-cyan-400/20 border border-cyan-400/40 text-[11px] font-black text-cyan-300">🎓 Modo Estudos • 100% Grátis</span>
+            </div>
+
+            <!-- BLOCO 1: SALAS POR BANCA DE CONCURSO -->
+            <div class="glass rounded-3xl p-5 border border-cyan-400/40 space-y-4">
+              <div>
+                <h2 class="text-xl font-black text-white">🎯 Sala de Estudos por Banca</h2>
+                <p class="text-xs text-purple-200 mt-1">Questões comentadas no estilo real das bancas + busca com IA em provas anteriores. Jogue sozinho ou com amigos concurseiros na mesma sala!</p>
+              </div>
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                ${BANCAS.map(b => `
+                  <button type="button" data-banca="${b.name}" class="banca-btn text-left p-3 rounded-2xl border-2 bg-gradient-to-br ${b.color} transition-all active:scale-95 ${S.studyBanca===b.name ? 'ring-2 ring-cyan-300 scale-[1.01]' : 'opacity-80'}">
+                    <div class="text-xl mb-1">${b.icon}</div>
+                    <div class="text-xs font-black text-white leading-tight">${b.name}</div>
+                    <div class="text-[10px] text-purple-100/80 mt-0.5">${b.desc}</div>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="text-[11px] font-bold text-purple-300">Matéria / Disciplina</label>
+                  <select id="study-subj" class="w-full mt-1 px-3 py-3 rounded-xl bg-[#0D0522] border border-purple-500/40 text-xs font-bold text-white">
+                    ${SUBJS.map(s => `<option value="${s}" ${S.studySubj===s?'selected':''}>${s}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="text-[11px] font-bold text-purple-300">Quantidade de Questões</label>
+                  <select id="study-qcnt" class="w-full mt-1 px-3 py-3 rounded-xl bg-[#0D0522] border border-purple-500/40 text-xs font-bold text-white">
+                    <option value="5">5 questões (Treino Rápido)</option>
+                    <option value="10" selected>10 questões (Simulado Padrão)</option>
+                    <option value="15">15 questões (Maratona)</option>
+                  </select>
+                </div>
+              </div>
+              <button id="btn-start-banca" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 font-black text-sm shadow-lg active:scale-95">🚀 ENTRAR NA SALA: ${S.studyBanca}</button>
+            </div>
+
+            <!-- BLOCO 2: MODO PROFESSOR / CURSINHO / EMPRESA (APOSTILA -> QUIZ IA) -->
+            <div class="glass rounded-3xl p-5 border border-emerald-400/40 space-y-3">
+              <div>
+                <span class="px-2.5 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 text-[10px] font-black">B2B • PROFESSORES, CURSINHOS & EQUIPES</span>
+                <h3 class="text-lg font-black text-white mt-1">📄 Criar Simulado da Sua Apostila ou Edital</h3>
+                <p class="text-xs text-purple-200 mt-0.5">Cole um trecho de apostila, resumo, lei ou treinamento interno (ou envie um arquivo .txt). A IA transforma na hora em uma sala privada com código para sua turma!</p>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input id="mat-title" value="Simulado da Turma" placeholder="Nome do simulado" class="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-[#0D0522] border border-purple-500/40 text-xs font-bold text-white" />
+                <select id="mat-qcnt" class="px-3 py-2.5 rounded-xl bg-[#0D0522] border border-purple-500/40 text-xs font-bold text-white">
+                  <option value="5">5 perguntas</option>
+                  <option value="10" selected>10 perguntas</option>
+                  <option value="15">15 perguntas</option>
+                </select>
+              </div>
+              <div>
+                <div class="flex items-center justify-between mb-1">
+                  <label class="text-[11px] font-bold text-purple-300">Conteúdo da Apostila / Texto</label>
+                  <label class="text-[11px] font-black text-cyan-300 cursor-pointer underline">📎 Carregar arquivo .txt<input id="mat-file" type="file" accept=".txt,.md,.csv" class="hidden" /></label>
+                </div>
+                <textarea id="mat-text" rows="5" placeholder="Cole aqui o texto da apostila, lei, resumo de aula ou manual da empresa..." class="w-full p-3 rounded-xl bg-[#0D0522] border border-purple-500/40 text-xs text-white leading-relaxed"></textarea>
+              </div>
+              <button id="btn-gen-mat" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-400 to-teal-400 text-slate-950 font-black text-sm shadow-lg active:scale-95">✨ GERAR SIMULADO PRIVADO COM IA</button>
+            </div>
+          </div>`;
+
+        document.getElementById('btn-back-lobby').onclick = () => { S.view = 'lobby'; render(); };
+        document.querySelectorAll('.banca-btn').forEach(btn => btn.onclick = () => { S.studyBanca = btn.dataset.banca; render(); });
+        document.getElementById('study-subj').onchange = e => { S.studySubj = e.target.value; };
+        document.getElementById('btn-start-banca').onclick = () => {
+          const qCount = Number(document.getElementById('study-qcnt').value || 10);
+          socket.emit('room:play_study_banca', { banca: S.studyBanca, subject: S.studySubj, qCount, userId: S.user?.id }, res => {
+            if (!res?.ok) return toast(res?.error || 'Erro ao abrir sala de estudos.', 'error');
+            S.view = 'waiting'; render();
+            toast(`Sala ${S.studyBanca} aberta! Clique em Iniciar Agora ou convide amigos.`, 'success');
+          });
+        };
+        document.getElementById('mat-file').onchange = async e => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const txt = await f.text();
+          document.getElementById('mat-text').value = txt.slice(0, 12000);
+          toast(`Arquivo "${f.name}" carregado!`, 'success');
+        };
+        document.getElementById('btn-gen-mat').onclick = () => {
+          const btn = document.getElementById('btn-gen-mat');
+          const title = document.getElementById('mat-title').value.trim() || 'Simulado da Turma';
+          const materialText = document.getElementById('mat-text').value.trim();
+          const qCount = Number(document.getElementById('mat-qcnt').value || 10);
+          if (materialText.length < 60) return toast('Cole pelo menos um parágrafo de texto (mín. 60 caracteres).', 'warning');
+          btn.disabled = true; btn.textContent = '🧠 IA lendo apostila e criando questões...';
+          socket.emit('room:create_study_material', { title, materialText, qCount, userId: S.user?.id }, res => {
+            btn.disabled = false; btn.textContent = '✨ GERAR SIMULADO PRIVADO COM IA';
+            if (!res?.ok) return toast(res?.error || 'Erro ao gerar simulado.', 'error');
+            S.view = 'waiting'; render();
+            toast(`Simulado criado com ${res.generated} questões! Código: ${res.inviteCode}`, 'success');
+          });
+        };
       } else if (S.view === 'create') {
         el.innerHTML = `
           <div class="max-w-lg mx-auto space-y-4">
@@ -854,7 +982,7 @@
             <div class="grid grid-cols-2 gap-2.5 text-left max-h-60 overflow-y-auto">${r.players.map(p=>`<button type="button" onclick="openPlayerModal('${p.userId}','${String(p.username||'').replace(/'/g,'')}')" class="p-2.5 rounded-2xl bg-purple-950/80 border border-emerald-400/35 hover:border-amber-400/70 text-xs font-bold text-emerald-200 flex items-center gap-2.5 active:scale-95 transition-transform text-left">${avatarHtml(p, 'w-12 h-12 text-sm shrink-0')}<div class="min-w-0 flex-1"><div class="truncate text-white font-black">${p.username}</div><div class="text-[10px] text-amber-300/90 font-semibold">👆 Ver perfil</div></div></button>`).join('')}</div>
             <div class="flex flex-wrap justify-center gap-2 pt-2">
               <button id="blv" class="px-4 py-2.5 rounded-2xl bg-purple-950 border border-purple-500/40 text-xs font-bold text-purple-200">Sair e Estornar</button>
-              ${isCreator && (r.totalJoined || r.players.length) >= 2 ? `<button id="bsnow" class="px-4 py-2.5 rounded-2xl neon-btn text-slate-950 text-xs font-black shadow-lg">🚀 Iniciar Agora</button>` : ''}
+              ${((r.isStudyRoom && (r.totalJoined || r.players.length) >= 1) || (isCreator && (r.totalJoined || r.players.length) >= 2)) ? `<button id="bsnow" class="px-4 py-2.5 rounded-2xl neon-btn text-slate-950 text-xs font-black shadow-lg">🚀 Iniciar Agora</button>` : ''}
               ${r.entryPC === 0 ? `<button id="bfb" class="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-fuchsia-600 to-indigo-600 text-xs font-black text-white shadow-lg">🤖 Completar com Bots (Testar Agora)</button>` : ''}
             </div>
           </div></div>`;
@@ -1202,10 +1330,11 @@
             <div class="glass rounded-3xl p-5 space-y-3 border border-emerald-400/40">
               <div class="text-xs font-black text-emerald-400 uppercase">💸 Resgatar PayCoins Ganhos via Pix</div>
               <div class="text-3xl font-black text-emerald-400">${S.user.coins_redeemable} PC <span class="text-sm text-purple-200">(R$ ${(S.user.coins_redeemable/10).toFixed(2)})</span></div>
-              <form id="wf" class="space-y-2 text-xs">
+              <div class="p-2.5 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-[11px] font-bold text-amber-200 mb-2">⏸️ Resgates via Pix estão temporariamente desativados para revisão jurídica. Suas PayCoins continuam salvas.</div>
+              <form id="wf" class="space-y-2 text-xs opacity-60">
                 <input id="wcpf" required placeholder="CPF titular (11 números)" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white" />
                 <input id="wkey" required placeholder="Chave Pix" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white" />
-                <div class="flex gap-2"><input id="wpc" type="number" min="100" value="${Math.max(100,S.user.coins_redeemable)}" required class="w-24 px-3 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white font-bold" /><button class="flex-1 py-2.5 rounded-2xl neon-btn text-slate-950 font-black">RESGATAR PIX</button></div>
+                <div class="flex gap-2"><input id="wpc" type="number" min="100" value="${Math.max(100,S.user.coins_redeemable)}" required class="w-24 px-3 py-2.5 rounded-2xl bg-[#0D0622] border border-purple-500/40 text-white font-bold" /><button type="button" disabled class="flex-1 py-2.5 rounded-2xl bg-slate-700/70 text-slate-300 font-black cursor-not-allowed">SAQUE PIX PAUSADO</button></div>
               </form>
             </div>
           </div>`;

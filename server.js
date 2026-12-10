@@ -78,6 +78,16 @@ async function initSupabaseDB() {
       explanation TEXT NOT NULL,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS pmq_study_questions (
+      uid TEXT PRIMARY KEY,
+      banca TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      prompt TEXT NOT NULL,
+      options JSONB NOT NULL,
+      correct_index INT NOT NULL,
+      explanation TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
     CREATE TABLE IF NOT EXISTS pmq_sessions (
       token TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -108,6 +118,16 @@ async function initSupabaseDB() {
     const opts = Array.isArray(r.options) ? r.options : JSON.parse(r.options || '[]');
     if (opts.length === 4) {
       STATIC_QS.push({ uid: r.uid, c: r.category, p: r.prompt, o: opts, a: r.correct_index, e: r.explanation });
+    }
+  }
+  const stRes = await pgPool.query('SELECT uid, banca, subject, prompt, options, correct_index, explanation FROM pmq_study_questions');
+  const existingStUids = new Set(STUDY_BANK_QS.map(x => x.uid));
+  for (const r of stRes.rows) {
+    if (existingStUids.has(r.uid)) continue;
+    const opts = Array.isArray(r.options) ? r.options : JSON.parse(r.options || '[]');
+    if (opts.length === 4) {
+      existingStUids.add(r.uid);
+      STUDY_BANK_QS.push({ uid: r.uid, banca: r.banca, subj: r.subject, c: `Estudo • ${r.banca}`, p: r.prompt, o: opts, a: r.correct_index, e: r.explanation });
     }
   }
   const sesRes = await pgPool.query('SELECT token, user_id FROM pmq_sessions');
@@ -497,33 +517,33 @@ const THEME_STYLES = {
 
 // 25 Salas Oficiais (Mínimo 10 jog. nas competitivas + Mega Arena 100P + Gratuitas 5 PC)
 const OFFICIAL_TEMPLATES = [
-  { baseId:'arena-dia-100', name:'ARENA DO DIA (2× XP)', category:'__DAILY__', entryPC:20, maxPlayers:100, minPlayersOverride:15, qCount:15, timePerQ:15, featured:true, isDailyArena:true, xpMultiplier:2, scheduleWindows:[[11,13],[18,20]] },
-  { baseId:'mega-100', name:'MEGA ARENA BATTLE ROYALE', category:'Aleatório (Todos os Temas)', entryPC:10, maxPlayers:100, qCount:15, timePerQ:15, featured:true, scheduleWindows:[[11,13],[18,20]] },
-  { baseId:'mega-vip-100', name:'MEGA ARENA VIP 50 PC', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:100, qCount:15, timePerQ:15, featured:true, scheduleWindows:[[11,13],[18,20]] },
-  { baseId:'pro-20', name:'Torneio Mestres Pro', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:20, qCount:15, timePerQ:15, featured:true },
-  { baseId:'free-1', name:'Arena Gratuita — Aquecimento', category:'Aleatório (Todos os Temas)', entryPC:0, maxPlayers:10, qCount:10, timePerQ:15, featured:false },
-  { baseId:'cg-10', name:'Arena Conhecimentos Gerais', category:'Conhecimentos Gerais', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'enem-10', name:'Desafio ENEM & Concursos', category:'ENEM & Concursos', entryPC:10, maxPlayers:10, qCount:12, timePerQ:15 },
-  { baseId:'fut-10', name:'Copa Futebol & Esportes', category:'Futebol & Esportes', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'pop-10', name:'Arena Geek & Games', category:'Cultura Pop & Games', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'fin-10', name:'Liga Finanças & Negócios', category:'Finanças & Negócios', entryPC:20, maxPlayers:10, qCount:12, timePerQ:15 },
-  { baseId:'tech-10', name:'Desafio Tecnologia & IA', category:'Tecnologia & IA', entryPC:20, maxPlayers:10, qCount:12, timePerQ:15 },
-  { baseId:'hist-10', name:'Mestres da História', category:'História & Geografia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'port-10', name:'Português & Literatura', category:'Português & Literatura', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'cien-10', name:'Ciência & Natureza', category:'Ciência & Natureza', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'saude-10', name:'Saúde & Corpo Humano', category:'Saúde & Corpo Humano', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'dir-10', name:'Tribunal Direito & Cidadania', category:'Direito & Cidadania', entryPC:20, maxPlayers:10, qCount:12, timePerQ:15 },
-  { baseId:'log-10', name:'Lógica & Matemática', category:'Lógica & Matemática', entryPC:20, maxPlayers:10, qCount:12, timePerQ:15 },
-  { baseId:'cine-10', name:'Cinema & Séries', category:'Cinema & Séries', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'mus-10', name:'Música & Artes', category:'Música & Artes', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'cur-10', name:'Curiosidades do Mundo', category:'Curiosidades do Mundo', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'gast-10', name:'Master Gastronomia', category:'Gastronomia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'mito-10', name:'Mitologia & Fantasia', category:'Mitologia & Fantasia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'astro-10', name:'Astronomia & Espaço', category:'Astronomia & Espaço', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'emp-10', name:'Empreendedorismo Pro', category:'Empreendedorismo', entryPC:20, maxPlayers:15, qCount:12, timePerQ:15 },
-  { baseId:'bra-10', name:'Atualidades & Brasil', category:'Atualidades & Brasil', entryPC:10, maxPlayers:10, qCount:10, timePerQ:15 },
-  { baseId:'mix-15', name:'Super Arena Aleatória 15P', category:'Aleatório (Todos os Temas)', entryPC:20, maxPlayers:15, qCount:12, timePerQ:15 },
-  { baseId:'mix-30', name:'Grande Torneio 30P', category:'Aleatório (Todos os Temas)', entryPC:20, maxPlayers:30, qCount:15, timePerQ:15 }
+  { baseId:'arena-dia-100', name:'ARENA DO DIA (2× XP)', category:'__DAILY__', entryPC:20, maxPlayers:100, minPlayersOverride:15, qCount:15, timePerQ:12, featured:true, isDailyArena:true, xpMultiplier:2, scheduleWindows:[[11,13],[18,20]] },
+  { baseId:'mega-100', name:'MEGA ARENA BATTLE ROYALE', category:'Aleatório (Todos os Temas)', entryPC:10, maxPlayers:100, qCount:15, timePerQ:12, featured:true, scheduleWindows:[[11,13],[18,20]] },
+  { baseId:'mega-vip-100', name:'MEGA ARENA VIP 50 PC', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:100, qCount:15, timePerQ:12, featured:true, scheduleWindows:[[11,13],[18,20]] },
+  { baseId:'pro-20', name:'Torneio Mestres Pro', category:'Aleatório (Todos os Temas)', entryPC:50, maxPlayers:20, qCount:15, timePerQ:12, featured:true },
+  { baseId:'free-1', name:'Arena Gratuita — Aquecimento', category:'Aleatório (Todos os Temas)', entryPC:0, maxPlayers:10, qCount:10, timePerQ:12, featured:false },
+  { baseId:'cg-10', name:'Arena Conhecimentos Gerais', category:'Conhecimentos Gerais', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'enem-10', name:'Desafio ENEM & Concursos', category:'ENEM & Concursos', entryPC:10, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'fut-10', name:'Copa Futebol & Esportes', category:'Futebol & Esportes', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'pop-10', name:'Arena Geek & Games', category:'Cultura Pop & Games', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'fin-10', name:'Liga Finanças & Negócios', category:'Finanças & Negócios', entryPC:20, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'tech-10', name:'Desafio Tecnologia & IA', category:'Tecnologia & IA', entryPC:20, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'hist-10', name:'Mestres da História', category:'História & Geografia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'port-10', name:'Português & Literatura', category:'Português & Literatura', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'cien-10', name:'Ciência & Natureza', category:'Ciência & Natureza', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'saude-10', name:'Saúde & Corpo Humano', category:'Saúde & Corpo Humano', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'dir-10', name:'Tribunal Direito & Cidadania', category:'Direito & Cidadania', entryPC:20, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'log-10', name:'Lógica & Matemática', category:'Lógica & Matemática', entryPC:20, maxPlayers:10, qCount:12, timePerQ:12 },
+  { baseId:'cine-10', name:'Cinema & Séries', category:'Cinema & Séries', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'mus-10', name:'Música & Artes', category:'Música & Artes', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'cur-10', name:'Curiosidades do Mundo', category:'Curiosidades do Mundo', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'gast-10', name:'Master Gastronomia', category:'Gastronomia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'mito-10', name:'Mitologia & Fantasia', category:'Mitologia & Fantasia', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'astro-10', name:'Astronomia & Espaço', category:'Astronomia & Espaço', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'emp-10', name:'Empreendedorismo Pro', category:'Empreendedorismo', entryPC:20, maxPlayers:15, qCount:12, timePerQ:12 },
+  { baseId:'bra-10', name:'Atualidades & Brasil', category:'Atualidades & Brasil', entryPC:10, maxPlayers:10, qCount:10, timePerQ:12 },
+  { baseId:'mix-15', name:'Super Arena Aleatória 15P', category:'Aleatório (Todos os Temas)', entryPC:20, maxPlayers:15, qCount:12, timePerQ:12 },
+  { baseId:'mix-30', name:'Grande Torneio 30P', category:'Aleatório (Todos os Temas)', entryPC:20, maxPlayers:30, qCount:15, timePerQ:12 }
 ];
 
 const usersByName = new Map();
@@ -805,16 +825,47 @@ async function discoverFlashModel(apiKey) {
   return null;
 }
 
-async function callGeminiJSON(apiKey, promptText) {
+async function callGeminiJSON(apiKey, promptText, useSearch = false) {
   const candidates = [];
   if (discoveredGeminiModel) candidates.push(discoveredGeminiModel);
   candidates.push('gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest');
   const tried = new Set();
   let lastErr = null;
 
+  const parseJsonArray = (txt) => {
+    let raw = String(txt || '[]').trim();
+    raw = raw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
+    const firstBracket = raw.indexOf('[');
+    const lastBracket = raw.lastIndexOf(']');
+    if (firstBracket !== -1 && lastBracket > firstBracket) raw = raw.slice(firstBracket, lastBracket + 1);
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  };
+
   const tryModel = async (model) => {
     if (!model || tried.has(model)) return null;
     tried.add(model);
+    if (useSearch) {
+      try {
+        const sResp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: promptText }] }],
+            tools: [{ google_search: {} }]
+          })
+        });
+        if (sResp.ok) {
+          const sData = await sResp.json();
+          const sTxt = (sData?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('\n');
+          const parsedS = parseJsonArray(sTxt);
+          if (parsedS && parsedS.length) {
+            discoveredGeminiModel = model;
+            return parsedS;
+          }
+        }
+      } catch (_) {}
+    }
     const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -829,10 +880,9 @@ async function callGeminiJSON(apiKey, promptText) {
       return null;
     }
     const data = await resp.json();
-    let raw = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]').trim();
-    raw = raw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
+    const raw = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]').trim();
+    const parsed = parseJsonArray(raw);
+    if (parsed) {
       discoveredGeminiModel = model;
       return parsed;
     }
@@ -904,6 +954,183 @@ async function generateAIQuestionsBatch(category) {
 }
 
 // Alimentador automático gentil em segundo plano: vai enchendo o Supabase para todos os 20 temas!
+
+// ==================== MODO ESTUDOS: CONCURSOS, BANCAS & APOSTILAS (v5.7) ====================
+const STUDY_BANCAS = [
+  'CEBRASPE (CESPE)',
+  'FGV',
+  'FCC',
+  'VUNESP',
+  'UECE & ENEM (Ceará)',
+  'IDECAN & IBFC (CE/NE)'
+];
+const STUDY_SUBJECTS = [
+  'Todas as Matérias',
+  'Língua Portuguesa',
+  'Direito Constitucional',
+  'Direito Administrativo',
+  'Raciocínio Lógico & Matemática',
+  'Informática & Tecnologia',
+  'Atualidades, Brasil & Ceará'
+];
+const STUDY_BANK_QS = [
+  // CEBRASPE (CESPE)
+  { uid:'ST-CEB-1', banca:'CEBRASPE (CESPE)', subj:'Direito Constitucional', p:'[CEBRASPE] Segundo a CF/88, qual remédio constitucional protege direito líquido e certo não amparado por habeas corpus ou habeas data?', o:['Mandado de Segurança','Ação Popular','Mandado de Injunção','Ação Civil Pública'], a:0, e:'Art. 5º, LXIX da CF/88: o Mandado de Segurança protege direito líquido e certo contra ilegalidade ou abuso de poder.' },
+  { uid:'ST-CEB-2', banca:'CEBRASPE (CESPE)', subj:'Direito Administrativo', p:'[CEBRASPE] O poder que permite à Administração punir infrações funcionais de seus servidores chama-se:', o:['Poder Disciplinar','Poder de Polícia','Poder Regulamentar','Poder Vinculado'], a:0, e:'O Poder Disciplinar apura infrações e aplica penalidades aos servidores e demais pessoas sujeitas à disciplina administrativa.' },
+  { uid:'ST-CEB-3', banca:'CEBRASPE (CESPE)', subj:'Língua Portuguesa', p:'[CEBRASPE] Em "Embora estivesse cansado, continuou estudando", a conjunção "Embora" expressa ideia de:', o:['Concessão','Condição','Consequência','Proporção'], a:0, e:'"Embora" é conjunção subordinativa concessiva, indicando um fato contrário que não impede a ação principal.' },
+  { uid:'ST-CEB-4', banca:'CEBRASPE (CESPE)', subj:'Informática & Tecnologia', p:'[CEBRASPE] Qual protocolo de rede garante navegação criptografada na web pela porta padrão 443?', o:['HTTPS','FTP','SMTP','Telnet'], a:0, e:'O HTTPS combina HTTP com TLS/SSL na porta padrão 443 para criptografar a comunicação.' },
+  { uid:'ST-CEB-5', banca:'CEBRASPE (CESPE)', subj:'Raciocínio Lógico & Matemática', p:'[CEBRASPE] A negação lógica da proposição "Se estudo, então passo" (P → Q) equivale a:', o:['Estudo e não passo','Não estudo e não passo','Se não estudo, não passo','Estudo ou passo'], a:0, e:'A negação da condicional (P → Q) é P ∧ ¬Q ("mantém a primeira E nega a segunda").' },
+
+  // FGV
+  { uid:'ST-FGV-1', banca:'FGV', subj:'Direito Constitucional', p:'[FGV] São princípios expressos da Administração Pública no art. 37 da CF/88 (LIMPE):', o:['Legalidade, Impessoalidade, Moralidade, Publicidade e Eficiência','Legalidade, Igualdade, Moralidade, Probidade e Economia','Liberdade, Impessoalidade, Motivação, Publicidade e Eficácia','Legalidade, Isonomia, Modicidade, Publicidade e Eficiência'], a:0, e:'O mnemônico LIMPE resume os 5 princípios expressos do caput do art. 37 da Constituição Federal.' },
+  { uid:'ST-FGV-2', banca:'FGV', subj:'Direito Administrativo', p:'[FGV] A revogação de um ato administrativo válido pela própria Administração ocorre por motivo de:', o:['Conveniência e oportunidade','Ilegalidade insanável','Vício de competência','Nulidade absoluta'], a:0, e:'Anulação corrige ilegalidade; revogação retira ato lícito por razões de mérito (conveniência e oportunidade).' },
+  { uid:'ST-FGV-3', banca:'FGV', subj:'Língua Portuguesa', p:'[FGV] Em qual alternativa o uso da crase é obrigatório?', o:['Fui à escola cedo','Andei à pé hoje','Começou à chover','Entreguei à ele ontem'], a:0, e:'Antes de substantivo feminino determinado com verbo que exige preposição "a" (ir a + a escola = à escola).' },
+  { uid:'ST-FGV-4', banca:'FGV', subj:'Raciocínio Lógico & Matemática', p:'[FGV] Um produto de R$ 200 sofre aumento de 10% e depois desconto de 10%. Seu preço final será:', o:['R$ 198,00','R$ 200,00','R$ 196,00','R$ 202,00'], a:0, e:'200 + 10% = 220; 220 - 10% (22) = R$ 198,00.' },
+  { uid:'ST-FGV-5', banca:'FGV', subj:'Informática & Tecnologia', p:'[FGV] Ataque que engana usuários com e-mails ou sites falsos para roubar senhas e dados bancários:', o:['Phishing','Firewall','Backup','Overclock'], a:0, e:'Phishing usa engenharia social (mensagens/sites falsos) para capturar credenciais da vítima.' },
+
+  // FCC
+  { uid:'ST-FCC-1', banca:'FCC', subj:'Direito Constitucional', p:'[FCC] Segundo a CF/88, o brasileiro naturalizado NÃO pode ocupar o cargo de:', o:['Presidente da República','Governador de Estado','Prefeito Municipal','Deputado Estadual'], a:0, e:'Art. 12, § 3º da CF/88: Presidente da República é cargo privativo de brasileiro nato.' },
+  { uid:'ST-FCC-2', banca:'FCC', subj:'Direito Administrativo', p:'[FCC] Os atributos clássicos do ato administrativo (PATI) são Presunção de legitimidade, Autoexecutoriedade, Tipicidade e:', o:['Imperatividade','Irrevogabilidade','Inalienabilidade','Indisponibilidade'], a:0, e:'PATI: Presunção de legitimidade, Autoexecutoriedade, Tipicidade e Imperatividade.' },
+  { uid:'ST-FCC-3', banca:'FCC', subj:'Língua Portuguesa', p:'[FCC] Na frase "Vendem-se casas", o termo "casas" exerce a função sintática de:', o:['Sujeito paciente','Objeto direto','Objeto indireto','Adjunto adverbial'], a:0, e:'Com "se" apassivador, "casas" é o sujeito paciente ("Casas são vendidas"), por isso o verbo fica no plural.' },
+  { uid:'ST-FCC-4', banca:'FCC', subj:'Raciocínio Lógico & Matemática', p:'[FCC] Se todo A é B, e nenhum B é C, conclui-se obrigatoriamente que:', o:['Nenhum A é C','Algum A é C','Todo C é A','Algum C é B'], a:0, e:'Como o conjunto A está contido em B e B não tem interseção com C, nenhum A pode ser C.' },
+  { uid:'ST-FCC-5', banca:'FCC', subj:'Atualidades, Brasil & Ceará', p:'[FCC] Qual órgão é responsável pela política monetária e definição da taxa Selic no Brasil?', o:['Banco Central (Copom)','Receita Federal','Tribunal de Contas','IBGE'], a:0, e:'O Comitê de Política Monetária (Copom) do Banco Central define a meta da taxa Selic.' },
+
+  // VUNESP
+  { uid:'ST-VUN-1', banca:'VUNESP', subj:'Língua Portuguesa', p:'[VUNESP] Qual palavra está grafada CORRETAMENTE segundo o Acordo Ortográfico?', o:['Micro-ondas','Auto-escola','Anti-social','Contra-regra'], a:0, e:'Usa-se hífen quando o prefixo termina com a mesma vogal que inicia a segunda palavra (micro-ondas).' },
+  { uid:'ST-VUN-2', banca:'VUNESP', subj:'Raciocínio Lógico & Matemática', p:'[VUNESP] Uma equipe de 4 pessoas faz uma tarefa em 6 dias. Em quantos dias 8 pessoas no mesmo ritmo a fariam?', o:['3 dias','12 dias','4 dias','2 dias'], a:0, e:'Grandezas inversamente proporcionais: dobrando o número de pessoas, o tempo cai pela metade (6 / 2 = 3 dias).' },
+  { uid:'ST-VUN-3', banca:'VUNESP', subj:'Informática & Tecnologia', p:'[VUNESP] No Microsoft Excel, qual função soma apenas células que atendem a um critério específico?', o:['SOMASE','SOMA','MÉDIA','CONT.VALORES'], a:0, e:'A função SOMASE (SUMIF) soma valores de um intervalo com base em uma condição.' },
+  { uid:'ST-VUN-4', banca:'VUNESP', subj:'Direito Constitucional', p:'[VUNESP] A casa é asilo inviolável do indivíduo; durante a noite, pode-se entrar sem consentimento em caso de:', o:['Flagrante delito, desastre ou socorro','Determinação judicial apenas','Ordem policial simples','Cobrança de impostos'], a:0, e:'Art. 5º, XI da CF/88: à noite, só em flagrante delito, desastre ou para prestar socorro (mandado judicial só de dia).' },
+  { uid:'ST-VUN-5', banca:'VUNESP', subj:'Direito Administrativo', p:'[VUNESP] Na Lei 14.133/2021 (Nova Lei de Licitações), qual modalidade substituiu a antiga Tomada de Preços e Convite?', o:['Concorrência e Pregão','Leilão exclusivamente','Diálogo Competitivo apenas','Dispensa obrigatória'], a:0, e:'A Lei 14.133/2021 extinguiu Convite e Tomada de Preços, concentrando as disputas em Pregão e Concorrência.' },
+
+  // UECE & ENEM (Ceará)
+  { uid:'ST-UECE-1', banca:'UECE & ENEM (Ceará)', subj:'Atualidades, Brasil & Ceará', p:'[UECE/CE] O Ceará foi pioneiro no Brasil em 25 de março de 1884 ao decretar a:', o:['Abolição da escravidão no estado','Proclamação da República','Independência do Nordeste','Criação do voto feminino'], a:0, e:'Em 25 de março de 1884, o Ceará aboliu a escravidão 4 anos antes da Lei Áurea, ficando conhecido como "Terra da Luz".' },
+  { uid:'ST-UECE-2', banca:'UECE & ENEM (Ceará)', subj:'Atualidades, Brasil & Ceará', p:'[UECE/CE] Qual importante rio cearense abastece o açude Castanhão, o maior reservatório do estado?', o:['Rio Jaguaribe','Rio São Francisco','Rio Parnaíba','Rio Capibaribe'], a:0, e:'O açude Castanhão está localizado na bacia do Rio Jaguaribe, o principal rio do Ceará.' },
+  { uid:'ST-UECE-3', banca:'UECE & ENEM (Ceará)', subj:'Língua Portuguesa', p:'[ENEM/UECE] Qual escritora cearense foi a primeira mulher a ingressar na Academia Brasileira de Letras (ABL)?', o:['Rachel de Queiroz','Clarice Lispector','Cecília Meireles','Cora Coralina'], a:0, e:'Rachel de Queiroz (autora de "O Quinze") entrou para a ABL em 1977, sendo a primeira mulher imortal.' },
+  { uid:'ST-UECE-4', banca:'UECE & ENEM (Ceará)', subj:'Raciocínio Lógico & Matemática', p:'[ENEM/UECE] Em um triângulo retângulo com catetos medindo 6 cm e 8 cm, a hipotenusa mede:', o:['10 cm','12 cm','14 cm','9 cm'], a:0, e:'Pelo Teorema de Pitágoras: h² = 6² + 8² = 36 + 64 = 100 → h = 10 cm.' },
+  { uid:'ST-UECE-5', banca:'UECE & ENEM (Ceará)', subj:'Atualidades, Brasil & Ceará', p:'[UECE/CE] Qual bioma predomina no território do Ceará, caracterizado por vegetação adaptada ao semiárido?', o:['Caatinga','Cerrado','Mata Atlântica','Pantanal'], a:0, e:'A Caatinga é o bioma exclusivamente brasileiro que cobre a maior parte do território cearense.' },
+
+  // IDECAN & IBFC (CE/NE)
+  { uid:'ST-IDE-1', banca:'IDECAN & IBFC (CE/NE)', subj:'Direito Constitucional', p:'[IDECAN/CE] Segundo o art. 144 da CF/88, cabe às Polícias Militares a polícia ostensiva e a preservação da:', o:['Ordem pública','Polícia judiciária federal','Defesa das fronteiras marítimas','Investigação tributária'], a:0, e:'Art. 144, § 5º da CF/88: às polícias militares cabem a polícia ostensiva e a preservação da ordem pública.' },
+  { uid:'ST-IDE-2', banca:'IDECAN & IBFC (CE/NE)', subj:'Atualidades, Brasil & Ceará', p:'[IDECAN/CE] Qual evento histórico de 1932 no Ceará ficou ligado às secas e aos campos de concentração no estado?', o:['Seca de 1932 (Currais do Governo)','Guerra dos Mascates','Revolta da Vacina','Revolução Farroupilha'], a:0, e:'Na grande seca de 1932, o governo instalou campos de concentração no Ceará para conter o fluxo de retirantes a Fortaleza.' },
+  { uid:'ST-IDE-3', banca:'IDECAN & IBFC (CE/NE)', subj:'Direito Administrativo', p:'[IDECAN/IBFC] O prazo do estágio probatório para aquisição de estabilidade do servidor público efetivo (CF/88) é de:', o:['3 anos','2 anos','1 ano','5 anos'], a:0, e:'Art. 41 da CF/88: são estáveis após 3 anos de efetivo exercício os servidores nomeados em concurso público.' },
+  { uid:'ST-IDE-4', banca:'IDECAN & IBFC (CE/NE)', subj:'Informática & Tecnologia', p:'[IDECAN/IBFC] Tipo de malware que criptografa os arquivos da vítima e exige pagamento de resgate:', o:['Ransomware','Cookie','Driver','Browser'], a:0, e:'Ransomware sequestra dados por criptografia e cobra resgate (ransom) para liberar o acesso.' },
+  { uid:'ST-IDE-5', banca:'IDECAN & IBFC (CE/NE)', subj:'Língua Portuguesa', p:'[IDECAN/IBFC] Em "Havia muitas pessoas na sala", o verbo "haver" no sentido de existir é:', o:['Impessoal (fica no singular)','Pessoal (vai para o plural)','Reflexivo','Pronominal'], a:0, e:'O verbo "haver" no sentido de existir é impessoal (oração sem sujeito) e permanece na 3ª pessoa do singular.' }
+];
+
+const AI_DAILY_LIMIT_PER_USER = 30;
+const AI_COOLDOWN_MS = 20000;
+const aiUsageByUser = new Map();
+
+function brDateStr() {
+  return new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+}
+function isAdminUserObj(u) {
+  return !!(u && (String(u.email || '').toLowerCase() === 'ciarobroun@gmail.com' || String(u.username || '').toUpperCase() === 'CIAROBROUN'));
+}
+function checkAndConsumeAILimit(userId, requestedCount = 10) {
+  const u = usersById.get(userId);
+  if (isAdminUserObj(u)) return { ok: true, remaining: 9999 };
+  const key = userId || 'anon';
+  const today = brDateStr();
+  let rec = aiUsageByUser.get(key);
+  if (!rec || rec.day !== today) rec = { day: today, count: 0, lastAt: 0 };
+  const now = Date.now();
+  if (rec.lastAt && (now - rec.lastAt) < AI_COOLDOWN_MS) {
+    const waitSec = Math.ceil((AI_COOLDOWN_MS - (now - rec.lastAt)) / 1000);
+    return { ok: false, error: `Aguarde ${waitSec}s antes de gerar novas questões com IA.` };
+  }
+  if (rec.count >= AI_DAILY_LIMIT_PER_USER) {
+    return { ok: false, error: `Você atingiu o limite diário de ${AI_DAILY_LIMIT_PER_USER} questões geradas por IA hoje. Volte amanhã ou continue treinando com o banco já salvo!` };
+  }
+  rec.count += Math.max(1, Number(requestedCount) || 10);
+  rec.lastAt = now;
+  aiUsageByUser.set(key, rec);
+  return { ok: true, remaining: Math.max(0, AI_DAILY_LIMIT_PER_USER - rec.count) };
+}
+function saveStudyQuestionToDB(qObj) {
+  if (!pgPool || !qObj) return;
+  pgPool.query(
+    'INSERT INTO pmq_study_questions (uid, banca, subject, prompt, options, correct_index, explanation) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',
+    [qObj.uid, qObj.banca || 'Geral', qObj.subj || 'Todas as Matérias', qObj.p, JSON.stringify(qObj.o), Number(qObj.a || 0), qObj.e]
+  ).catch(err => console.error('[DB saveStudyQuestion]', err.message));
+}
+
+async function generateStudyBancaQuestions(banca, subject, count = 10) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return [];
+  const subjLabel = (!subject || subject === 'Todas as Matérias') ? 'Língua Portuguesa, Direito Constitucional, Direito Administrativo, Raciocínio Lógico, Informática e Atualidades' : subject;
+  const promptText = `Você é um especialista em concursos públicos brasileiros e vestibulares.
+Pesquise e elabore exatamente ${count} questões INÉDITAS ou baseadas em provas anteriores REAIS no estilo fiel da banca "${banca}", focadas na disciplina: "${subjLabel}".
+Se a banca for UECE & ENEM ou IDECAN & IBFC, inclua foco em provas do Ceará e Nordeste quando pertinente.
+Retorne APENAS um array JSON válido no formato:
+[{"p":"[${banca.split(' ')[0]}] Enunciado claro, objetivo e no estilo real da banca?","o":["Resposta Correta","Alternativa errada plausível 1","Alternativa errada plausível 2","Alternativa errada plausível 3"],"e":"Comentário didático objetivo citando lei, regra ou justificativa da banca."}]
+REGRAS: Enunciados objetivos (máx. 140 caracteres) e alternativas enxutas (máx. 55 caracteres) para leitura fluida no celular. A resposta correta DEVE ser sempre o índice 0 de "o", com 4 opções distintas.`;
+  try {
+    const items = await callGeminiJSON(apiKey, promptText, true);
+    const out = [];
+    for (const it of (items || [])) {
+      if (!it || !it.p || !Array.isArray(it.o) || it.o.length !== 4 || !it.e) continue;
+      const cleanOpts = it.o.map(v => String(v).trim());
+      if (new Set(cleanOpts.map(v => v.toLowerCase())).size !== 4) continue;
+      const uid = 'STB-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+      const qObj = { uid, banca, subj: subject || 'Todas as Matérias', c: `Estudo • ${banca}`, p: String(it.p).trim(), o: cleanOpts, a: 0, e: String(it.e).trim() };
+      STUDY_BANK_QS.push(qObj);
+      saveStudyQuestionToDB(qObj);
+      out.push(qObj);
+    }
+    console.log(`[Estudo IA] +${out.length} questões geradas para ${banca} (${subject})`);
+    return out;
+  } catch (e) {
+    console.error('[Estudo IA erro]', e.message);
+    return [];
+  }
+}
+
+async function generateQuestionsFromMaterial(materialText, title, count = 10) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('Chave da IA Gemini não configurada no servidor.');
+  const snippet = String(materialText || '').trim().slice(0, 12000);
+  if (snippet.length < 60) throw new Error('Cole pelo menos um parágrafo de texto/apostila (mínimo 60 caracteres).');
+  const promptText = `Você é um professor criando um simulado gamificado a partir do material abaixo ("${title}").
+Crie exatamente ${count} questões de múltipla escolha EXCLUSIVAMENTE baseadas no texto fornecido.
+Retorne APENAS um array JSON válido:
+[{"p":"Pergunta objetiva baseada no material?","o":["Resposta Correta","Errada plausível 1","Errada plausível 2","Errada plausível 3"],"e":"Explicação curta baseada no texto."}]
+REGRAS: Enunciados diretos (máx. 120 caracteres) e alternativas curtas (máx. 45 caracteres). A alternativa correta DEVE ser o índice 0 de "o".
+MATERIAL DE ESTUDO:
+---
+${snippet}
+---`;
+  const items = await callGeminiJSON(apiKey, promptText, false);
+  const out = [];
+  for (const it of (items || [])) {
+    if (!it || !it.p || !Array.isArray(it.o) || it.o.length !== 4 || !it.e) continue;
+    const cleanOpts = it.o.map(v => String(v).trim());
+    if (new Set(cleanOpts.map(v => v.toLowerCase())).size !== 4) continue;
+    const mObj = { uid: 'MAT-' + crypto.randomBytes(3).toString('hex').toUpperCase(), banca: 'Material Próprio', subj: title, c: `Simulado • ${title}`, p: String(it.p).trim(), o: cleanOpts, a: 0, e: String(it.e).trim() };
+    saveStudyQuestionToDB(mObj);
+    out.push(mObj);
+  }
+  if (!out.length) throw new Error('Não foi possível extrair perguntas desse texto. Tente um trecho mais detalhado.');
+  return out;
+}
+
+function pickStudyQuestions(banca, subject, count) {
+  let pool = STUDY_BANK_QS.filter(q => q.banca === banca && (!subject || subject === 'Todas as Matérias' || q.subj === subject));
+  if (pool.length < count) {
+    const more = STUDY_BANK_QS.filter(q => q.banca === banca && !pool.includes(q));
+    pool = [...pool, ...more];
+  }
+  if (pool.length < count) {
+    const other = STUDY_BANK_QS.filter(q => !pool.includes(q));
+    pool = [...pool, ...shuffle(other)];
+  }
+  return shuffle(pool).slice(0, count).map(q => {
+    const pairs = q.o.map((t, i) => ({ t, ok: i === q.a }));
+    const sh = shuffle(pairs);
+    return { uid: q.uid, category: `🎯 ${q.banca} • ${q.subj || subject || 'Geral'}`, prompt: q.p, options: sh.map(x => x.t), correctIndex: sh.findIndex(x => x.ok), explanation: q.e };
+  });
+}
+
 function startBackgroundAIFeeder() {
   if (!process.env.GEMINI_API_KEY) return;
   const runStep = async () => {
@@ -1081,7 +1308,7 @@ function getOfficialTimingRules(maxPlayers) {
 function roomStatePayload(r) {
   const currentEco = r.players.length > 0 ? calcEco(r.entryPC, r.players.length) : r.economy;
   return {
-    roomId: r.id, name: r.name, category: r.category, isOfficial: !!r.isOfficial, isPrivate: !!r.isPrivate, inviteCode: r.inviteCode || null,
+    roomId: r.id, name: r.name, category: r.category, isOfficial: !!r.isOfficial, isPrivate: !!r.isPrivate, isStudyRoom: !!r.isStudyRoom, studyBanca: r.studyBanca || null, studySubject: r.studySubject || null, inviteCode: r.inviteCode || null,
     creatorId: r.creatorId || null, creator: r.creator,
     maxPlayers: r.maxPlayers, minPlayers: r.minPlayers || 2,
     waitBonusSec: r.waitBonusSec || 0, autoStartAt: r.autoStartAt || null,
@@ -1243,14 +1470,44 @@ function startMatch(room) {
 
     const launchNow = () => {
       try {
-        room.questions = pickQuestions(room.category, room.qCount, pids);
+        if (room.customQuestions && room.customQuestions.length) {
+          room.questions = shuffle(room.customQuestions).slice(0, room.qCount).map(q => {
+            const pairs = q.o.map((t, i) => ({ t, ok: i === q.a }));
+            const sh = shuffle(pairs);
+            return { uid: q.uid, category: q.c || room.name, prompt: q.p, options: sh.map(x => x.t), correctIndex: sh.findIndex(x => x.ok), explanation: q.e };
+          });
+        } else if (room.studyBanca) {
+          room.questions = pickStudyQuestions(room.studyBanca, room.studySubject, room.qCount);
+        } else {
+          room.questions = pickQuestions(room.category, room.qCount, pids);
+        }
         room.status = 'IN_PROGRESS';
         room.currentQIndex = 0;
         sendQ(room);
       } catch (e) { console.error('[sendQ error]', e.message); }
     };
 
-    if (process.env.GEMINI_API_KEY && unseenCount < room.qCount) {
+    if (room.customQuestions && room.customQuestions.length) {
+      setTimeout(launchNow, 1200);
+    } else if (room.studyBanca) {
+      const savedPool = STUDY_BANK_QS.filter(q => q.banca === room.studyBanca && (!room.studySubject || room.studySubject === 'Todas as Matérias' || q.subj === room.studySubject));
+      const starterUid = room.creatorId || pids[0];
+      if (process.env.GEMINI_API_KEY && savedPool.length < room.qCount) {
+        const lim = checkAndConsumeAILimit(starterUid, room.qCount);
+        if (lim.ok) {
+          io.to(room.id).emit('match:countdown', { message: `📚 Gerando e salvando questões da banca ${room.studyBanca} no banco...` });
+          Promise.race([
+            generateStudyBancaQuestions(room.studyBanca, room.studySubject, room.qCount).catch(() => []),
+            new Promise(res => setTimeout(res, 6500))
+          ]).then(() => setTimeout(launchNow, 500));
+        } else {
+          io.to(room.id).emit('match:countdown', { message: `📚 Usando banco já salvo de ${room.studyBanca} (${lim.error})` });
+          setTimeout(launchNow, 1200);
+        }
+      } else {
+        setTimeout(launchNow, 1200);
+      }
+    } else if (process.env.GEMINI_API_KEY && unseenCount < room.qCount) {
       // Jogador já respondeu quase tudo desse tema -> aguarda até 5s a IA gerar +15 perguntas 100% inéditas ANTES de começar!
       io.to(room.id).emit('match:countdown', { message: '🧠 Gerando perguntas 100% inéditas com IA para esta sala...' });
       Promise.race([
@@ -1271,9 +1528,14 @@ function startMatch(room) {
 }
 function calcQuestionSeconds(q, baseSec) {
   const totalChars = String(q.prompt || '').length + (q.options || []).reduce((s, o) => s + String(o || '').length, 0);
-  const base = Math.max(15, Number(baseSec) || 15);
-  if (totalChars >= 175) return Math.min(22, base + 7);
-  if (totalChars >= 110) return Math.min(18, base + 3);
+  const base = Math.max(12, Number(baseSec) || 12);
+  if (base >= 18) {
+    if (totalChars >= 175) return Math.min(25, base + 5);
+    if (totalChars >= 110) return Math.min(22, base + 3);
+    return base;
+  }
+  if (totalChars >= 175) return Math.min(18, base + 6);
+  if (totalChars >= 110) return Math.min(15, base + 3);
   return base;
 }
 
@@ -1741,17 +2003,9 @@ app.post('/api/pix/deposit', (req, res) => {
 });
 
 app.post('/api/pix/withdraw', (req, res) => {
-  const u = usersById.get(req.body?.userId);
-  const pc = Number(req.body?.amountPC || 0);
-  const cpf = String(req.body?.cpf || '').replace(/\D/g, '');
-  if (!u) return res.status(404).json({ error: 'Usuário não encontrado.' });
-  if (!isValidCPF(cpf)) return res.status(400).json({ error: 'CPF inválido.' });
-  if (u.cpfHash && hashCpf(cpf) !== u.cpfHash) return res.status(403).json({ error: 'Segurança: o CPF do saque Pix deve ser exatamente igual ao CPF cadastrado na sua conta.' });
-  if (pc < 100 || u.coins_redeemable < pc) return res.status(400).json({ error: 'Mínimo 100 PC resgatáveis (ganhos em partidas).' });
-  u.coins_total -= pc; u.coins_redeemable -= pc;
-  pushTx(u.id, `Resgate Pix (${req.body.pixKey})`, -pc);
-  syncUserToDB(u);
-  res.json({ transfer: { amountBRL: pc / 10 }, user: u, ledger: ledgerByUser.get(u.id) || [] });
+  return res.status(403).json({
+    error: 'Resgates via Pix estão temporariamente desativados para revisão jurídica. Suas PayCoins continuam salvas na conta.'
+  });
 });
 
 app.get('/api/leaderboard', (req, res) => {
@@ -1951,7 +2205,7 @@ io.on('connection', socket => {
         id, isOfficial: false, isFreeFun: true, isPrivate: false,
         name: `Sala Gratuita — ${cat}`, category: cat, entryPC: 0, maxPlayers: 10, minPlayers: 2,
         waitInitSec: 0, waitBonusSec: 0, waitCapSec: 0, autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
-        scheduleWindows: null, qCount: 10, timePerQ: 15,
+        scheduleWindows: null, qCount: 10, timePerQ: 12,
         featured: false, grad: style.grad, icon: style.icon, creator: u.username, creatorId: u.id,
         economy: { grossPC: 0, housePC: 0, netPrizePC: 0, prizes: [] },
         status: 'WAITING', players: [], questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
@@ -1973,6 +2227,89 @@ io.on('connection', socket => {
     if (r.players.length >= r.maxPlayers) startMatch(r);
   });
 
+
+  socket.on('room:play_study_banca', ({ banca, subject, qCount, userId }, cb) => {
+    const uid = userId || socket.data.userId;
+    if (uid) socket.data.userId = uid;
+    const u = usersById.get(uid);
+    if (!u) return cb && cb({ ok: false, error: 'Faça login ou entre como visitante primeiro.' });
+    const chosenBanca = STUDY_BANCAS.includes(banca) ? banca : STUDY_BANCAS[0];
+    const chosenSubj = STUDY_SUBJECTS.includes(subject) ? subject : STUDY_SUBJECTS[0];
+    const qCnt = Math.max(5, Math.min(15, Number(qCount) || 10));
+
+    for (const other of rooms.values()) {
+      if (other.status === 'WAITING' && other.players.some(x => x.userId === u.id)) {
+        leaveWaitingRoom(other, u.id, true);
+      }
+    }
+
+    let r = null;
+    for (const rm of rooms.values()) {
+      if (rm.isStudyRoom && !rm.isPrivate && rm.status === 'WAITING' && rm.studyBanca === chosenBanca && rm.studySubject === chosenSubj && rm.players.length < rm.maxPlayers) {
+        r = rm; break;
+      }
+    }
+    if (!r) {
+      const id = 'study-' + crypto.randomBytes(3).toString('hex');
+      const inviteCode = 'EST-' + Math.floor(1000 + Math.random() * 8999);
+      r = {
+        id, isOfficial: false, isFreeFun: true, isStudyRoom: true, isPrivate: false, inviteCode,
+        studyBanca: chosenBanca, studySubject: chosenSubj,
+        name: `📚 Estudo ${chosenBanca} — ${chosenSubj}`, category: 'ENEM & Concursos',
+        entryPC: 0, maxPlayers: 20, minPlayers: 1,
+        waitInitSec: 0, waitBonusSec: 0, waitCapSec: 0, autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
+        scheduleWindows: null, qCount: qCnt, timePerQ: 18,
+        featured: false, grad: 'from-blue-600 to-indigo-700', icon: '🎓', creator: u.username, creatorId: u.id,
+        economy: { grossPC: 0, housePC: 0, netPrizePC: 0, prizes: [] },
+        status: 'WAITING', players: [], questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
+      };
+      rooms.set(id, r);
+    }
+    r.players.push({ userId: u.id, socketId: socket.id, username: u.username, avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default', isBot: false, paidFromRedeemable: 0, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] });
+    socket.join(r.id); socket.data.roomId = r.id;
+    io.to(r.id).emit('room:state', roomStatePayload(r));
+    if (cb) cb({ ok: true, roomId: r.id, inviteCode: r.inviteCode });
+  });
+
+  socket.on('room:create_study_material', async ({ title, materialText, qCount, userId }, cb) => {
+    const uid = userId || socket.data.userId;
+    if (uid) socket.data.userId = uid;
+    const u = usersById.get(uid);
+    if (!u) return cb && cb({ ok: false, error: 'Entre na sua conta primeiro.' });
+    const cleanTitle = String(title || 'Simulado da Turma').trim().slice(0, 36);
+    const qCnt = Math.max(5, Math.min(15, Number(qCount) || 10));
+    const lim = checkAndConsumeAILimit(u.id, qCnt);
+    if (!lim.ok) return cb && cb({ ok: false, error: lim.error });
+    try {
+      const qs = await generateQuestionsFromMaterial(materialText, cleanTitle, qCnt);
+      for (const other of rooms.values()) {
+        if (other.status === 'WAITING' && other.players.some(x => x.userId === u.id)) {
+          leaveWaitingRoom(other, u.id, true);
+        }
+      }
+      const id = 'mat-' + crypto.randomBytes(3).toString('hex');
+      const inviteCode = 'TURMA-' + Math.floor(1000 + Math.random() * 8999);
+      const r = {
+        id, isOfficial: false, isFreeFun: true, isStudyRoom: true, isPrivate: true, inviteCode,
+        customQuestions: qs,
+        name: `📄 ${cleanTitle}`, category: 'ENEM & Concursos',
+        entryPC: 0, maxPlayers: 50, minPlayers: 1,
+        waitInitSec: 0, waitBonusSec: 0, waitCapSec: 0, autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
+        scheduleWindows: null, qCount: qs.length, timePerQ: 18,
+        featured: false, grad: 'from-emerald-600 to-teal-700', icon: '📄', creator: u.username, creatorId: u.id,
+        economy: { grossPC: 0, housePC: 0, netPrizePC: 0, prizes: [] },
+        status: 'WAITING', players: [], questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
+      };
+      r.players.push({ userId: u.id, socketId: socket.id, username: u.username, avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default', isBot: false, paidFromRedeemable: 0, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] });
+      rooms.set(id, r);
+      socket.join(r.id); socket.data.roomId = r.id;
+      io.to(r.id).emit('room:state', roomStatePayload(r));
+      if (cb) cb({ ok: true, roomId: r.id, inviteCode, generated: qs.length });
+    } catch (e) {
+      if (cb) cb({ ok: false, error: e.message || 'Erro ao gerar simulado com IA.' });
+    }
+  });
+
   socket.on('room:create', (p, cb) => { if (p?.userId) socket.data.userId = p.userId;
     const u = usersById.get(socket.data.userId);
     const cleanRoomName = String(p?.name || 'Sala Aberta').trim().slice(0, 34);
@@ -1988,7 +2325,7 @@ io.on('connection', socket => {
       id, isOfficial: false, isPrivate: true, inviteCode, name: cleanRoomName,
       category: cat, entryPC: entry, maxPlayers: maxP, minPlayers: 2,
       waitInitSec: 0, waitBonusSec: 0, waitCapSec: 0, autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
-      scheduleWindows: null, qCount: qCnt, timePerQ: 15,
+      scheduleWindows: null, qCount: qCnt, timePerQ: 12,
       featured: false, grad: style.grad, icon: style.icon, creator: u ? u.username : 'Jogador', creatorId: u ? u.id : null,
       economy: calcEco(entry, maxP), status: 'WAITING', players: [], questions: [], currentQIndex: 0, questionStartTs: 0, timer: null
     });
@@ -2081,8 +2418,8 @@ io.on('connection', socket => {
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Sala não disponível.' });
     if (r.isOfficial) return cb && cb({ ok: false, error: 'Salas oficiais iniciam automaticamente.' });
-    if (r.creatorId && r.creatorId !== uid) return cb && cb({ ok: false, error: 'Apenas o criador da sala pode iniciar antecipadamente.' });
-    if (r.players.length < 2) return cb && cb({ ok: false, error: 'Aguarde pelo menos 2 jogadores entrarem.' });
+    if (!r.isStudyRoom && r.creatorId && r.creatorId !== uid) return cb && cb({ ok: false, error: 'Apenas o criador da sala pode iniciar antecipadamente.' });
+    if (!r.isStudyRoom && r.players.length < 2) return cb && cb({ ok: false, error: 'Aguarde pelo menos 2 jogadores entrarem.' });
     startMatch(r);
     if (cb) cb({ ok: true });
   });
@@ -2250,5 +2587,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.6 (Letras Grandes + Tempo Confortável + IA Objetiva) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.8 (Etapa 1: Estudos no Supabase + Limite Diário IA + Saque Pix Pausado) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
