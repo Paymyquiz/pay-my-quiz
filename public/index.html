@@ -1108,7 +1108,7 @@
         document.getElementById('bbl').onclick = () => { Music.welcomedRoom = null; S.view = 'lobby'; render(); };
       } else if (S.view === 'profile') {
         const u = S.user;
-        const isAdm = !u.isGuest && (String(u.email || '').toLowerCase() === 'ciarobroun@gmail.com' || String(u.username || '').toUpperCase() === 'CIAROBROUN');
+        const isAdm = !u.isGuest && String(u.email || '').toLowerCase() === 'ciarobroun@gmail.com';
         const xpCur = (u.xp || 0) % 500;
         const xpPct = Math.min(100, Math.round((xpCur / 500) * 100));
         el.innerHTML = `

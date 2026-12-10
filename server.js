@@ -1037,7 +1037,7 @@ function brDateStr() {
   return new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
 }
 function isAdminUserObj(u) {
-  return !!(u && (String(u.email || '').toLowerCase() === 'ciarobroun@gmail.com' || String(u.username || '').toUpperCase() === 'CIAROBROUN'));
+  return !!(u && !u.isGuest && ADMIN_EMAILS.has(String(u.email || '').toLowerCase()));
 }
 function checkAndConsumeAILimit(userId, requestedCount = 10) {
   const u = usersById.get(userId);
@@ -1376,7 +1376,7 @@ function refundPlayerFromRoom(r, userId, reasonLabel) {
     syncUserToDB(u);
     if (p.socketId) {
       const sock = io.sockets.sockets.get(p.socketId);
-      if (sock) sock.emit('wallet:update', u);
+      if (sock) sock.emit('wallet:update', selfUser(u));
     }
   }
   refreshAutoStartTimer(r, false);
@@ -1659,7 +1659,7 @@ function finishMatch(room) {
           pushTx(u.id, `Prêmio ${row.pos}º — ${room.name}`, wonPC);
         }
         syncUserToDB(u);
-        io.to(p.socketId).emit('wallet:update', u);
+        io.to(p.socketId).emit('wallet:update', selfUser(u));
       }
       io.to(p.socketId).emit('match:finished', { roomName: room.name, totalPlayers: ranking.length, ranking: top15, myPos: row.pos, myScore: row.score, wonPC, disqualified: p.disqualified, reviewLog: p.reviewLog });
     }
@@ -1888,7 +1888,7 @@ function isAdminReq(req) {
   const tok = String(req.headers['x-session-token'] || '').trim();
   const uid = sessions.get(tok);
   const u = uid ? usersById.get(uid) : null;
-  return !!(u && (ADMIN_EMAILS.has(String(u.email || '').toLowerCase()) || String(u.username || '').toUpperCase() === 'CIAROBROUN'));
+  return !!(u && !u.isGuest && ADMIN_EMAILS.has(String(u.email || '').toLowerCase()));
 }
 
 app.get('/api/bank-status', (req, res) => {
@@ -2192,22 +2192,50 @@ function listPublicChatMeta() {
 }
 
 // ==================== SOCKET.IO ====================
+function getSocketActor(socket) {
+  if (socket.data.verifiedUserId) return socket.data.verifiedUserId;
+  if (socket.data.guestUserId) {
+    const g = usersById.get(socket.data.guestUserId);
+    if (g && g.isGuest) return g.id;
+  }
+  return null;
+}
+
 io.on('connection', socket => {
   try { io.emit('online:count', io.engine ? io.engine.clientsCount : 1); } catch {}
   socket.on('auth', async ({ token, userId } = {}) => {
     const verifiedUid = await getSessionUserId(token);
-    socket.data.verifiedUserId = verifiedUid || null;
-    const effectiveUid = verifiedUid || userId;
-    socket.data.userId = effectiveUid;
-    userId = effectiveUid;
+    if (verifiedUid) {
+      socket.data.verifiedUserId = verifiedUid;
+      socket.data.guestUserId = null;
+      socket.data.userId = verifiedUid;
+    } else if (userId) {
+      const cand = usersById.get(userId);
+      if (cand && cand.isGuest) {
+        socket.data.verifiedUserId = null;
+        socket.data.guestUserId = cand.id;
+        socket.data.userId = cand.id;
+      } else {
+        // Rejeita tentativa de usar userId de conta registrada sem token de sessão válido!
+        socket.data.verifiedUserId = null;
+        socket.data.guestUserId = null;
+        socket.data.userId = null;
+      }
+    } else {
+      socket.data.verifiedUserId = null;
+      socket.data.guestUserId = null;
+      socket.data.userId = null;
+    }
+    const actorUid = getSocketActor(socket);
     socket.emit('lobby:update', lobbySnap());
+    if (!actorUid) return;
     for (const r of rooms.values()) {
-      const me = r.players.find(p => p.userId === userId);
+      const me = r.players.find(p => p.userId === actorUid);
       if (me) {
         me.socketId = socket.id;
         socket.join(r.id);
         socket.data.roomId = r.id;
-        const k = `${r.id}:${userId}`;
+        const k = `${r.id}:${actorUid}`;
         if (disconnectTimers.has(k)) { clearTimeout(disconnectTimers.get(k)); disconnectTimers.delete(k); }
         if (r.status === 'IN_PROGRESS' && r.questions[r.currentQIndex]) {
           const q = r.questions[r.currentQIndex];
@@ -2220,10 +2248,9 @@ io.on('connection', socket => {
     }
   });
 
-  socket.on('room:play_free_theme', ({ category, userId }, cb) => {
-    const uid = userId || socket.data.userId;
-    if (uid) socket.data.userId = uid;
-    const u = usersById.get(uid);
+  socket.on('room:play_free_theme', ({ category } = {}, cb) => {
+    const uid = getSocketActor(socket);
+    const u = uid ? usersById.get(uid) : null;
     if (!u) return cb && cb({ ok: false, error: 'Sessão inválida.' });
     const cat = CATEGORIES.includes(category) ? category : CATEGORIES[0];
     const style = THEME_STYLES[cat] || THEME_STYLES['Conhecimentos Gerais'];
@@ -2281,9 +2308,9 @@ io.on('connection', socket => {
   });
 
 
-  socket.on('room:play_study_banca', ({ banca, subject, qCount, userId }, cb) => {
-    const uid = socket.data.verifiedUserId || (socket.data.userId && usersById.get(socket.data.userId)?.isGuest ? socket.data.userId : (userId && usersById.get(userId)?.isGuest ? userId : null));
-    const u = usersById.get(uid);
+  socket.on('room:play_study_banca', ({ banca, subject, qCount } = {}, cb) => {
+    const uid = getSocketActor(socket);
+    const u = uid ? usersById.get(uid) : null;
     if (!u) return cb && cb({ ok: false, error: 'Faça login ou entre como visitante primeiro.' });
     const chosenBanca = STUDY_BANCAS.includes(banca) ? banca : STUDY_BANCAS[0];
     const chosenSubj = STUDY_SUBJECTS.includes(subject) ? subject : STUDY_SUBJECTS[0];
@@ -2361,8 +2388,11 @@ io.on('connection', socket => {
     }
   });
 
-  socket.on('room:create', (p, cb) => { if (p?.userId) socket.data.userId = p.userId;
-    const u = usersById.get(socket.data.userId);
+  socket.on('room:create', (p, cb) => {
+    const uid = getSocketActor(socket);
+    const u = uid ? usersById.get(uid) : null;
+    if (!u) return cb && cb({ ok: false, error: 'Sessão inválida. Entre na sua conta primeiro.' });
+    if (Number(p?.entryPC || 0) > 0 && !socket.data.verifiedUserId) return cb && cb({ ok: false, error: 'Faça login em uma conta verificada para criar sala com PayCoins.' });
     const cleanRoomName = String(p?.name || 'Sala Aberta').trim().slice(0, 34);
     if (checkModeration(cleanRoomName).blocked) return cb && cb({ ok: false, error: 'Nome de sala impróprio bloqueado pela moderação.' });
     const id = 'priv-' + crypto.randomBytes(3).toString('hex');
@@ -2383,10 +2413,9 @@ io.on('connection', socket => {
     if (cb) cb({ ok: true, roomId: id, inviteCode });
   });
 
-  socket.on('room:join', ({ roomId, inviteCode, userId }, cb) => {
-    const uid = userId || socket.data.userId;
-    if (uid) socket.data.userId = uid;
-    const u = usersById.get(uid);
+  socket.on('room:join', ({ roomId, inviteCode } = {}, cb) => {
+    const uid = getSocketActor(socket);
+    const u = uid ? usersById.get(uid) : null;
     let r = roomId ? rooms.get(roomId) : null;
     if (!r && inviteCode) {
       const cleanCode = String(inviteCode).trim().toUpperCase();
@@ -2432,7 +2461,7 @@ io.on('connection', socket => {
       return cb && cb({ ok: false, error: `⏰ Esta Mega Arena funciona de 11h às 13h e de 18h às 20h (Brasília). Próxima abertura: ${sched.nextOpen}!` });
     }
 
-    if (u.isGuest && r.entryPC > 0) return cb && cb({ ok: false, error: 'Sala com PayCoins! Crie sua conta (+18) para disputar prêmios reais.' });
+    if ((u.isGuest || !socket.data.verifiedUserId) && r.entryPC > 0) return cb && cb({ ok: false, error: 'Sala com PayCoins! Faça login em uma conta verificada (+18).' });
     if (u.coins_total < r.entryPC) return cb && cb({ ok: false, error: `Você precisa de ${r.entryPC} PC.` });
 
     let paidFromRedeemable = 0;
@@ -2443,7 +2472,7 @@ io.on('connection', socket => {
       u.coins_redeemable = Math.max(0, u.coins_redeemable - paidFromRedeemable);
       pushTx(u.id, `Entrada — ${r.name}`, -r.entryPC);
       syncUserToDB(u);
-      socket.emit('wallet:update', u);
+      socket.emit('wallet:update', selfUser(u));
     }
 
     r.players.push({ userId: u.id, socketId: socket.id, username: u.username, avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default', isBot: false, paidFromRedeemable, score: 0, correctCount: 0, streak: 0, totalMs: 0, avgMs: 0, answeredCurrent: false, lastDelta: 0, cheatFlags: 0, disqualified: false, reviewLog: [] });
@@ -2464,10 +2493,11 @@ io.on('connection', socket => {
     if (r.players.length >= r.maxPlayers) startMatch(r);
   });
 
-  socket.on('room:start_now', ({ roomId, userId }, cb) => {
-    const uid = userId || socket.data.userId;
+  socket.on('room:start_now', ({ roomId } = {}, cb) => {
+    const uid = getSocketActor(socket);
     const r = rooms.get(roomId || socket.data.roomId);
-    if (!r || r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Sala não disponível.' });
+    if (!uid || !r || r.status !== 'WAITING') return cb && cb({ ok: false, error: 'Sala não disponível.' });
+    if (!r.players.some(p => p.userId === uid)) return cb && cb({ ok: false, error: 'Você não está nesta sala.' });
     if (r.isOfficial) return cb && cb({ ok: false, error: 'Salas oficiais iniciam automaticamente.' });
     if (!r.isStudyRoom && r.creatorId && r.creatorId !== uid) return cb && cb({ ok: false, error: 'Apenas o criador da sala pode iniciar antecipadamente.' });
     if (!r.isStudyRoom && r.players.length < 2) return cb && cb({ ok: false, error: 'Aguarde pelo menos 2 jogadores entrarem.' });
@@ -2475,8 +2505,8 @@ io.on('connection', socket => {
     if (cb) cb({ ok: true });
   });
 
-  socket.on('room:leave', ({ roomId, userId }) => {
-    const uid = userId || socket.data.userId;
+  socket.on('room:leave', ({ roomId } = {}) => {
+    const uid = getSocketActor(socket);
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'WAITING' || !uid) return;
     socket.leave(r.id);
@@ -2486,7 +2516,7 @@ io.on('connection', socket => {
 
   socket.on('disconnect', () => {
     try { io.emit('online:count', Math.max(1, (io.engine ? io.engine.clientsCount : 1))); } catch {}
-    const uid = socket.data.userId;
+    const uid = getSocketActor(socket);
     if (!uid) return;
     for (const r of rooms.values()) {
       if (r.status !== 'WAITING') continue;
@@ -2507,11 +2537,10 @@ io.on('connection', socket => {
     }
   });
 
-  socket.on('room:sync', ({ roomId, userId }) => {
-    const uid = userId || socket.data.userId;
-    if (uid) socket.data.userId = uid;
+  socket.on('room:sync', ({ roomId } = {}) => {
+    const uid = getSocketActor(socket);
     const r = rooms.get(roomId || socket.data.roomId);
-    if (!r) return;
+    if (!uid || !r || !r.players.some(p => p.userId === uid)) return;
     socket.join(r.id);
     if (r.status === 'IN_PROGRESS' && r.questions[r.currentQIndex]) {
       const q = r.questions[r.currentQIndex];
@@ -2519,11 +2548,11 @@ io.on('connection', socket => {
     }
   });
 
-  socket.on('room:fill_bots', ({ roomId, userId }) => {
-    const uid = userId || socket.data.userId;
-    if (uid) socket.data.userId = uid;
+  socket.on('room:fill_bots', ({ roomId } = {}) => {
+    const uid = getSocketActor(socket);
     const r = rooms.get(roomId || socket.data.roomId);
-    if (!r || r.status !== 'WAITING' || !r.players.length) return;
+    if (!uid || !r || r.status !== 'WAITING' || !r.players.length) return;
+    if (!r.players.some(p => p.userId === uid)) return;
     if (r.entryPC > 0) return socket.emit('match:anticheat_alert', { severity: 'warning', message: 'Salas com PayCoins são apenas entre jogadores reais (bots só nas salas gratuitas).' });
     socket.join(r.id);
     socket.data.roomId = r.id;
@@ -2538,12 +2567,11 @@ io.on('connection', socket => {
     startMatch(r);
   });
 
-  socket.on('match:answer', ({ roomId, selectedIndex, userId }) => {
-    const uid = userId || socket.data.userId;
-    if (uid) socket.data.userId = uid;
+  socket.on('match:answer', ({ roomId, selectedIndex } = {}) => {
+    const uid = getSocketActor(socket);
     const r = rooms.get(roomId || socket.data.roomId);
-    if (!r || r.status !== 'IN_PROGRESS') return;
-    const targetPlayer = r.players.find(x => x.userId === uid) || r.players.find(x => x.socketId === socket.id);
+    if (!uid || !r || r.status !== 'IN_PROGRESS') return;
+    const targetPlayer = r.players.find(x => x.userId === uid);
     if (!targetPlayer) return;
     applyAns(r, targetPlayer.userId, Number(selectedIndex), Date.now() - r.questionStartTs);
   });
@@ -2551,7 +2579,9 @@ io.on('connection', socket => {
   socket.on('match:anticheat', ({ roomId, eventType }) => {
     const r = rooms.get(roomId || socket.data.roomId);
     if (!r || r.status !== 'IN_PROGRESS' || eventType !== 'TAB_BLUR') return;
-    const p = r.players.find(x => x.userId === socket.data.userId);
+    const uid = getSocketActor(socket);
+    if (!uid) return;
+    const p = r.players.find(x => x.userId === uid);
     if (!p) return;
     p.cheatFlags++;
     if (p.cheatFlags === 1) { p.score = Math.max(0, p.score - 200); socket.emit('match:anticheat_alert', { severity: 'warning', message: 'ANTI-COLA: Troca de aba (-200 pts). Na próxima, prêmio bloqueado!' }); }
@@ -2564,8 +2594,9 @@ io.on('connection', socket => {
     if (cb) cb(listPublicChatMeta());
   });
 
-  socket.on('chat:create_private', ({ name, password }, cb) => {
-    const u = usersById.get(socket.data.userId);
+  socket.on('chat:create_private', ({ name, password } = {}, cb) => {
+    const uid = getSocketActor(socket);
+    const u = uid ? usersById.get(uid) : null;
     if (!u) return cb && cb({ ok: false, error: 'Faça login primeiro.' });
     const cleanName = String(name || 'Chat da Turma').trim().slice(0, 30);
     if (checkModeration(cleanName).blocked) return cb && cb({ ok: false, error: 'Nome de sala impróprio bloqueado pela moderação.' });
@@ -2591,8 +2622,9 @@ io.on('connection', socket => {
     if (cb) cb({ ok: true, channel: { id: ch.id, name: ch.name, isPrivate: ch.isPrivate, messages: ch.messages.slice(-60) } });
   });
 
-  socket.on('chat:send', ({ channelId, text, userId }, cb) => { if (!socket.data.userId && userId) socket.data.userId = userId;
-    const u = usersById.get(socket.data.userId);
+  socket.on('chat:send', ({ channelId, text } = {}, cb) => {
+    const uid = getSocketActor(socket);
+    const u = uid ? usersById.get(uid) : null;
     const ch = chatChannels.get(channelId || socket.data.chatChannel || 'global');
     if (!u || !ch) return cb && cb({ ok: false, error: 'Chat indisponível.' });
     const cleanText = String(text || '').trim().slice(0, 220);
@@ -2638,5 +2670,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.9 (Segurança Crítica: publicUser + Pix Deposit/Withdraw Pausados + Limite IA no Supabase por Sessão) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.10 (Segurança Total Socket.IO + wallet:update selfUser + Admin só por E-mail) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });
