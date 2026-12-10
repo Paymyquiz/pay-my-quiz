@@ -389,7 +389,7 @@
     document.addEventListener('visibilitychange', () => { if (document.hidden) sendBlur(); });
     window.addEventListener('blur', sendBlur);
 
-    socket.on('connect', () => { if (S.user) socket.emit('auth', { userId: S.user.id }); });
+    socket.on('connect', () => { if (S.user) socket.emit('auth', { token: localStorage.getItem('pmq_token') || '', userId: S.user.id }); });
     socket.on('lobby:update', r => { S.rooms = r; if (S.view === 'lobby') render(); });
     socket.on('online:count', c => {
       S.onlineCount = Math.max(1, Number(c) || 1);
@@ -495,7 +495,7 @@
     }
 
     async function loadWallet() {
-      const r = await fetch('/api/wallet/' + S.user.id), d = await r.json();
+      const r = await fetch('/api/wallet/' + S.user.id, { headers: { 'x-session-token': localStorage.getItem('pmq_token') || '' } }), d = await r.json();
       if (d.user) { S.user = d.user; S.ledger = d.ledger || []; updHdr(); render(); }
     }
     async function loadLb() { const r = await fetch('/api/leaderboard'); S.lb = await r.json(); render(); }
@@ -574,7 +574,7 @@
           const d = await r.json();
           if (!r.ok) return toast(d.error || 'Erro ao entrar no modo grátis.', 'danger');
           S.user = d.user; S.ledger = []; S.categories = d.categories; S.rooms = d.rooms;
-          socket.emit('auth', { userId: d.user.id }); SFX.ok(); Music.playTrack('lobby');
+          socket.emit('auth', { token: localStorage.getItem('pmq_token') || '', userId: d.user.id }); SFX.ok(); Music.playTrack('lobby');
           toast('🎮 Bem-vindo ao Modo Free! Escolha qualquer tema para jogar de graça!', 'success');
           S.view = 'lobby'; render();
         };
@@ -606,7 +606,7 @@
           if (!r.ok) return toast(d.error, 'danger');
           try { localStorage.setItem('pmq_token', d.token); } catch(_){}
           S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
-          socket.emit('auth', { userId: d.user.id }); SFX.ok(); Music.playTrack('lobby'); S.view = 'lobby'; render();
+          socket.emit('auth', { token: localStorage.getItem('pmq_token') || '', userId: d.user.id }); SFX.ok(); Music.playTrack('lobby'); S.view = 'lobby'; render();
         };
 
         const lfReg = document.getElementById('lf-reg');
@@ -626,7 +626,7 @@
           if (!r.ok) return toast(d.error, 'danger');
           try { localStorage.setItem('pmq_token', d.token); } catch(_){}
           S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
-          socket.emit('auth', { userId: d.user.id }); SFX.win(); Music.playTrack('lobby'); toast('Conta verificada criada! +500 PayCoins!', 'success'); S.view = 'lobby'; render();
+          socket.emit('auth', { token: localStorage.getItem('pmq_token') || '', userId: d.user.id }); SFX.win(); Music.playTrack('lobby'); toast('Conta verificada criada! +500 PayCoins!', 'success'); S.view = 'lobby'; render();
         };
 
         const termsBtn = document.getElementById('open-terms-btn');
@@ -1325,7 +1325,7 @@
               <div class="text-4xl font-black text-white">${S.user.coins_total} PC</div>
               <div class="text-xs text-purple-200">Nível <strong>${S.user.level || 1}</strong> • ${S.user.xp || 0} XP</div>
               <div class="flex items-center justify-between text-[11px] text-purple-300 bg-[#0A051A] px-3 py-2 rounded-xl"><span>CPF: ${S.user.cpfMasked || "Verificado"}</span><button id="btn-logout" class="text-rose-400 font-bold underline">Sair da Conta</button></div>
-              <div class="grid grid-cols-3 gap-2 pt-2">${[[5,50],[10,105],[20,220]].map(([b,p])=>`<button data-p="${p}" class="bpix p-3 rounded-2xl bg-purple-950/80 border border-amber-400/35 text-xs font-black active:scale-95"><div class="text-amber-300 text-sm">${p} PC</div><div class="text-purple-200">R$ ${b},00</div></button>`).join('')}</div>
+              <div class="p-2.5 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-[11px] font-bold text-amber-200">⏸️ Recargas via Pix estão temporariamente desativadas até a integração de pagamento real.</div>
             </div>
             <div class="glass rounded-3xl p-5 space-y-3 border border-emerald-400/40">
               <div class="text-xs font-black text-emerald-400 uppercase">💸 Resgatar PayCoins Ganhos via Pix</div>
@@ -1473,7 +1473,7 @@
     document.getElementById('btn-next-song').onclick = () => Music.next();
     document.getElementById('btn-daily').onclick = async () => {
       if (!S.user) return;
-      const r = await fetch('/api/daily-bonus', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ userId: S.user.id }) });
+      const r = await fetch('/api/daily-bonus', { method:'POST', headers:{'Content-Type':'application/json', 'x-session-token': localStorage.getItem('pmq_token') || ''}, body:JSON.stringify({}) });
       const d = await r.json();
       if (!r.ok) return toast(d.error, 'warning');
       S.user = d.user; SFX.win(); toast('🎁 +10 PayCoins de Bônus Diário creditados!', 'success'); updHdr();
@@ -1487,7 +1487,7 @@
           if (r.ok) {
             const d = await r.json();
             S.user = d.user; S.ledger = d.ledger; S.categories = d.categories; S.rooms = d.rooms;
-            socket.emit('auth', { userId: d.user.id }); S.view = 'lobby';
+            socket.emit('auth', { token: localStorage.getItem('pmq_token') || '', userId: d.user.id }); S.view = 'lobby';
           }
         }
       } catch(_){}

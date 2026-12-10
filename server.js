@@ -88,6 +88,13 @@ async function initSupabaseDB() {
       explanation TEXT NOT NULL,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS pmq_ai_usage (
+      user_id TEXT NOT NULL,
+      usage_day TEXT NOT NULL,
+      used_count INT NOT NULL DEFAULT 0,
+      last_used_at BIGINT NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, usage_day)
+    );
     CREATE TABLE IF NOT EXISTS pmq_sessions (
       token TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -132,6 +139,11 @@ async function initSupabaseDB() {
   }
   const sesRes = await pgPool.query('SELECT token, user_id FROM pmq_sessions');
   for (const r of sesRes.rows) { sessions.set(r.token, r.user_id); }
+  const todayBr = brDateStr();
+  const aiRes = await pgPool.query('SELECT user_id, usage_day, used_count, last_used_at FROM pmq_ai_usage WHERE usage_day = $1', [todayBr]);
+  for (const r of aiRes.rows) {
+    aiUsageByUser.set(r.user_id, { day: r.usage_day, count: Number(r.used_count || 0), lastAt: Number(r.last_used_at || 0) });
+  }
   const ledRes = await pgPool.query('SELECT user_id, description, amount_pc, created_at FROM pmq_ledger ORDER BY id DESC LIMIT 500');
   for (const r of ledRes.rows) {
     if (!ledgerByUser.has(r.user_id)) ledgerByUser.set(r.user_id, []);
@@ -1045,6 +1057,12 @@ function checkAndConsumeAILimit(userId, requestedCount = 10) {
   rec.count += Math.max(1, Number(requestedCount) || 10);
   rec.lastAt = now;
   aiUsageByUser.set(key, rec);
+  if (pgPool) {
+    pgPool.query(
+      'INSERT INTO pmq_ai_usage (user_id, usage_day, used_count, last_used_at) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, usage_day) DO UPDATE SET used_count = EXCLUDED.used_count, last_used_at = EXCLUDED.last_used_at',
+      [key, today, rec.count, rec.lastAt]
+    ).catch(err => console.error('[DB saveAIUsage]', err.message));
+  }
   return { ok: true, remaining: Math.max(0, AI_DAILY_LIMIT_PER_USER - rec.count) };
 }
 function saveStudyQuestionToDB(qObj) {
@@ -1491,7 +1509,7 @@ function startMatch(room) {
       setTimeout(launchNow, 1200);
     } else if (room.studyBanca) {
       const savedPool = STUDY_BANK_QS.filter(q => q.banca === room.studyBanca && (!room.studySubject || room.studySubject === 'Todas as Matérias' || q.subj === room.studySubject));
-      const starterUid = room.creatorId || pids[0];
+      const starterUid = room.aiQuotaKey || room.creatorId || pids[0];
       if (process.env.GEMINI_API_KEY && savedPool.length < room.qCount) {
         const lim = checkAndConsumeAILimit(starterUid, room.qCount);
         if (lim.ok) {
@@ -1652,8 +1670,38 @@ function finishMatch(room) {
 }
 
 // ==================== API REST (AUTENTICAÇÃO REAL + LGPD +18 + CPF) ====================
-function safeUser(u) {
-  return { id: u.id, username: u.username, isGuest: !!u.isGuest, fullName: u.fullName, email: u.email, cpfMasked: u.cpfMasked, coins_total: u.coins_total, coins_redeemable: u.coins_redeemable, wins: u.wins, matches_played: u.matches_played, xp: u.xp, level: u.level, lastDaily: u.lastDaily, avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default' };
+function publicUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id, username: u.username, isGuest: !!u.isGuest,
+    coins_total: u.coins_total, coins_redeemable: u.coins_redeemable,
+    wins: u.wins, matches_played: u.matches_played,
+    xp: u.xp, level: u.level, lastDaily: u.lastDaily,
+    avatarUrl: u.avatarUrl || '', frameSkin: u.frameSkin || 'default',
+    totalCorrect: Number(u.totalCorrect || 0), totalWrong: Number(u.totalWrong || 0)
+  };
+}
+function selfUser(u) {
+  if (!u) return null;
+  return {
+    ...publicUser(u),
+    fullName: u.fullName || '',
+    email: u.email || '',
+    cpfMasked: u.cpfMasked || ''
+  };
+}
+function safeUser(u) { return selfUser(u); }
+async function getSessionUserId(token) {
+  const tok = String(token || '').trim();
+  if (!tok) return null;
+  let uid = sessions.get(tok);
+  if (!uid && pgPool) {
+    try {
+      const sr = await pgPool.query('SELECT user_id FROM pmq_sessions WHERE token = $1 LIMIT 1', [tok]);
+      if (sr.rows.length) { uid = sr.rows[0].user_id; sessions.set(tok, uid); }
+    } catch (_) {}
+  }
+  return uid || null;
 }
 
 function checkRateLimit(ip) {
@@ -1821,16 +1869,18 @@ app.get('/api/me', async (req, res) => {
   }
 });
 
-app.post('/api/daily-bonus', (req, res) => {
-  const u = usersById.get(req.body?.userId);
+app.post('/api/daily-bonus', async (req, res) => {
+  const sessionUid = await getSessionUserId(req.headers['x-session-token']);
+  if (!sessionUid) return res.status(401).json({ error: 'Faça login na sua conta para resgatar o bônus diário.' });
+  const u = usersById.get(sessionUid);
   if (!u) return res.status(404).json({ error: 'Usuário não encontrado.' });
   if (u.isGuest) return res.status(403).json({ error: 'Crie sua conta gratuita (+18) para ganhar PayCoins!' });
-  const today = new Date().toISOString().slice(0, 10);
+  const today = brDateStr();
   if (u.lastDaily === today) return res.status(400).json({ error: 'Você já resgatou o bônus diário hoje!' });
   u.lastDaily = today; u.coins_total += 10; u.xp += 30; u.level = 1 + Math.floor(u.xp / 250);
   pushTx(u.id, 'Bônus Diário (+10 PC)', 10);
   syncUserToDB(u);
-  res.json({ user: u, ledger: ledgerByUser.get(u.id) || [] });
+  res.json({ user: selfUser(u), ledger: ledgerByUser.get(u.id) || [] });
 });
 
 const ADMIN_EMAILS = new Set(['ciarobroun@gmail.com']);
@@ -1986,20 +2036,19 @@ app.get('/api/player/:userId', (req, res) => {
   });
 });
 
-app.get('/api/wallet/:id', (req, res) => {
-  const u = usersById.get(req.params.id);
+app.get('/api/wallet/:id', async (req, res) => {
+  const sessionUid = await getSessionUserId(req.headers['x-session-token']);
+  if (!sessionUid) return res.status(401).json({ error: 'Sessão necessária para consultar a carteira.' });
+  if (sessionUid !== req.params.id) return res.status(403).json({ error: 'Acesso negado à carteira de outro usuário.' });
+  const u = usersById.get(sessionUid);
   if (!u) return res.status(404).json({ error: 'Usuário não encontrado.' });
-  res.json({ user: u, ledger: ledgerByUser.get(u.id) || [] });
+  res.json({ user: selfUser(u), ledger: ledgerByUser.get(u.id) || [] });
 });
 
 app.post('/api/pix/deposit', (req, res) => {
-  const u = usersById.get(req.body?.userId);
-  const pc = Number(req.body?.coinsAmount || 0);
-  if (!u || pc <= 0) return res.status(400).json({ error: 'Dados inválidos.' });
-  u.coins_total += pc;
-  pushTx(u.id, `Recarga Pix (+${pc} PC)`, pc);
-  syncUserToDB(u);
-  res.json({ user: u, ledger: ledgerByUser.get(u.id) || [] });
+  return res.status(403).json({
+    error: 'Recargas via Pix estão temporariamente desativadas até a integração de pagamento real.'
+  });
 });
 
 app.post('/api/pix/withdraw', (req, res) => {
@@ -2145,8 +2194,12 @@ function listPublicChatMeta() {
 // ==================== SOCKET.IO ====================
 io.on('connection', socket => {
   try { io.emit('online:count', io.engine ? io.engine.clientsCount : 1); } catch {}
-  socket.on('auth', ({ userId }) => {
-    socket.data.userId = userId;
+  socket.on('auth', async ({ token, userId } = {}) => {
+    const verifiedUid = await getSessionUserId(token);
+    socket.data.verifiedUserId = verifiedUid || null;
+    const effectiveUid = verifiedUid || userId;
+    socket.data.userId = effectiveUid;
+    userId = effectiveUid;
     socket.emit('lobby:update', lobbySnap());
     for (const r of rooms.values()) {
       const me = r.players.find(p => p.userId === userId);
@@ -2229,8 +2282,7 @@ io.on('connection', socket => {
 
 
   socket.on('room:play_study_banca', ({ banca, subject, qCount, userId }, cb) => {
-    const uid = userId || socket.data.userId;
-    if (uid) socket.data.userId = uid;
+    const uid = socket.data.verifiedUserId || (socket.data.userId && usersById.get(socket.data.userId)?.isGuest ? socket.data.userId : (userId && usersById.get(userId)?.isGuest ? userId : null));
     const u = usersById.get(uid);
     if (!u) return cb && cb({ ok: false, error: 'Faça login ou entre como visitante primeiro.' });
     const chosenBanca = STUDY_BANCAS.includes(banca) ? banca : STUDY_BANCAS[0];
@@ -2254,7 +2306,7 @@ io.on('connection', socket => {
       const inviteCode = 'EST-' + Math.floor(1000 + Math.random() * 8999);
       r = {
         id, isOfficial: false, isFreeFun: true, isStudyRoom: true, isPrivate: false, inviteCode,
-        studyBanca: chosenBanca, studySubject: chosenSubj,
+        studyBanca: chosenBanca, studySubject: chosenSubj, aiQuotaKey: socket.data.verifiedUserId || ('ip:' + String(socket.handshake.headers['x-forwarded-for'] || socket.handshake.address || 'unknown').split(',')[0].trim()),
         name: `📚 Estudo ${chosenBanca} — ${chosenSubj}`, category: 'ENEM & Concursos',
         entryPC: 0, maxPlayers: 20, minPlayers: 1,
         waitInitSec: 0, waitBonusSec: 0, waitCapSec: 0, autoStartAt: null, waitStartedAt: null, autoStartTimer: null,
@@ -2271,11 +2323,10 @@ io.on('connection', socket => {
     if (cb) cb({ ok: true, roomId: r.id, inviteCode: r.inviteCode });
   });
 
-  socket.on('room:create_study_material', async ({ title, materialText, qCount, userId }, cb) => {
-    const uid = userId || socket.data.userId;
-    if (uid) socket.data.userId = uid;
-    const u = usersById.get(uid);
-    if (!u) return cb && cb({ ok: false, error: 'Entre na sua conta primeiro.' });
+  socket.on('room:create_study_material', async ({ title, materialText, qCount }, cb) => {
+    const uid = socket.data.verifiedUserId;
+    const u = uid ? usersById.get(uid) : null;
+    if (!u || u.isGuest) return cb && cb({ ok: false, error: 'Faça login em uma conta verificada para gerar simulados com IA.' });
     const cleanTitle = String(title || 'Simulado da Turma').trim().slice(0, 36);
     const qCnt = Math.max(5, Math.min(15, Number(qCount) || 10));
     const lim = checkAndConsumeAILimit(u.id, qCnt);
@@ -2587,5 +2638,5 @@ io.on('connection', socket => {
 
 const PORT = Number(process.env.PORT || 3000);
 initSupabaseDB().catch(e => console.error('[DB Init]', e.message)).finally(() => {
-  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.8 (Etapa 1: Estudos no Supabase + Limite Diário IA + Saque Pix Pausado) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
+  server.listen(PORT, () => { console.log(`⚡ Pay My Quiz v5.9 (Segurança Crítica: publicUser + Pix Deposit/Withdraw Pausados + Limite IA no Supabase por Sessão) (Mega Arenas + Timer Mínimo + Estorno Auto + ${STATIC_QS.length} perguntas) rodando na porta ${PORT}`); startBackgroundAIFeeder(); });
 });

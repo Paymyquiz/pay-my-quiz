@@ -30,16 +30,25 @@ Quiz multiplayer ao vivo (salas de 5 a 100 jogadores, 20 temas, PayCoins, chat) 
 4. Questões geradas por IA são **salvas no banco e reaproveitadas**; não gerar de novo a cada partida.
 5. Não copiar comentários ou questões de concorrentes (Qconcursos, Tec, Gran, Estratégia).
 
-## Estado atual – v5.8 (10/12/2026)
-- Limite diário de 30 questões de IA por usuário + intervalo de 20 s
+## Estado atual – v5.9 (10/12/2026)
+- `publicUser(u)` e `selfUser(u)` aplicados em todas as rotas de usuário (zero exposição de `passwordHash`, `cpfHash`, `termsAcceptedIp` ou dados privados de terceiros)
+- `GET /api/wallet/:id` e `POST /api/daily-bonus` protegidos por sessão (`x-session-token`)
+- `POST /api/pix/deposit` e `POST /api/pix/withdraw` desativados (403) até integração real e revisão jurídica
+- Limite diário de 30 questões de IA por usuário salvo no Supabase (`pmq_ai_usage`) + sessão verificada no Socket.IO (`verifiedUserId` / IP para visitantes)
 - Questões das Salas de Estudos salvas no Supabase (`pmq_study_questions`)
-- `POST /api/pix/withdraw` desativado (403) até revisão jurídica
-- 1.393 perguntas no banco
+- 1.393+ perguntas no banco
 
 ## Correções URGENTES (revisão do Claude na v5.8)
-- [ ] 🔴 **Vazamento de dados**: `GET /api/wallet/:id` devolve o usuário inteiro (passwordHash, cpfHash, e-mail, IP). O ranking mostra o id de todo mundo, então qualquer pessoa consegue puxar os dados de todos. Criar `publicUser(u)` só com campos seguros e usar em **todas** as respostas que enviam usuário.
-- [ ] 🟠 **PayCoins grátis**: `POST /api/pix/deposit` adiciona moedas sem pagamento e sem verificar quem pede. Desativar até existir pagamento real.
-- [ ] 🟡 **Limite da IA frágil**: fica só na memória (zera a cada reinício) e usa o `userId` enviado pelo navegador. Salvar no Supabase e identificar o usuário pela sessão logada.
+- [x] 🔴 **Vazamento de dados**: `GET /api/wallet/:id` e `POST /api/daily-bonus` corrigidos com `publicUser(u)`/`selfUser(u)` e validação obrigatória de `x-session-token` (nenhuma rota devolve `u` cru).
+- [x] 🟠 **PayCoins grátis**: `POST /api/pix/deposit` desativado (403) e botões de recarga pausados na Carteira até existir pagamento real.
+- [x] 🟡 **Limite da IA frágil**: persistido no Supabase (`pmq_ai_usage`) e vinculado à sessão logada verificada no servidor (`socket.data.verifiedUserId`, ou IP no banco para visitantes).
+
+## Correções URGENTES (revisão do Claude na v5.9)
+- [ ] 🔴 **Socket ainda confia no `userId` que o navegador manda.** No `auth`, se não houver token, o servidor aceita qualquer `userId`. Os ids aparecem no ranking. Com isso, uma pessoa pode se passar por outra e: entrar em sala paga gastando os PayCoins da vítima (`room:join`), responder por ela (`match:answer`), falar no chat em nome dela (`chat:send`), iniciar/sair de salas (`room:start_now`, `room:leave`, `room:fill_bots`).
+  - Correção: em **todos** os `socket.on(...)`, descobrir o usuário só por `socket.data.verifiedUserId`. Ignorar o `userId` que vem do navegador. Única exceção: visitante (`isGuest`) sem token pode usar o id de visitante, mas nunca para gastar PayCoins.
+  - No `auth`, se vier `userId` sem token válido e esse usuário **não** for visitante, não aceitar.
+- [ ] 🔴 **`wallet:update` manda o usuário inteiro** (passwordHash, cpfHash, e-mail, IP) pelo socket (3 lugares: devolução de entrada, prêmio no fim da partida, entrada na sala). Trocar `u` por `selfUser(u)` nos três. Combinado com o item acima, hoje isso ainda deixa vazar dados de outra pessoa.
+- [ ] 🟡 **Admin pelo nome de usuário**: `isAdmin` aceita `username === 'CIAROBROUN'`. Deixar só pelo e-mail da sessão (garantir que ninguém consegue criar ou renomear conta com esse nome).
 
 ## Próximas tarefas (depois das urgentes)
 - [ ] Campos completos nas questões de estudo: banca, matéria, assunto, nível, dificuldade, origem, fonte, status, contador de reportes
@@ -53,5 +62,6 @@ Quiz multiplayer ao vivo (salas de 5 a 100 jogadores, 20 temas, PayCoins, chat) 
 - A atualização automática do Render não dispara com push no GitHub. Até o dono reconectar o repositório no Render (Settings → Repository, via conta do GitHub), o deploy é disparado manualmente.
 
 ## Histórico
+- **v5.9** – Correções urgentes de segurança: `publicUser(u)`/`selfUser(u)` + sessão em `/api/wallet/:id` e `/api/daily-bonus`, `POST /api/pix/deposit` desativado (403), limite diário de IA persistido no Supabase (`pmq_ai_usage`) e validado por sessão no Socket.IO. Feito pelo Gemini a partir do código do GitHub.
 - **v5.8** – Etapa 1 de segurança (limite de IA, estudos no Supabase, saque pausado). Feito pelo Gemini, revisado e publicado pelo Claude.
 - **v5.7** – Salas de Estudos por Banca, Modo Professor (B2B), tempos ajustados.
